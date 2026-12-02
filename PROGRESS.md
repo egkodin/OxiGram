@@ -1,5 +1,16 @@
 # Progress
 
+## Windows release FFmpeg bindings (2026-12-02)
+
+- Windows packaging picked up FFmpeg 9.1 via vcpkg. The locked
+  `ffmpeg-sys-next` 9.0.1 could not bind its CUDA array types. Updated
+  `ffmpeg-next` to 9.1.0 and `ffmpeg-sys-next` to 9.1.1 without changing
+  the native FFmpeg pins or the release version.
+- Reproduced the exact header errors with the old wrapper. The updated
+  dependencies passed isolated `cargo check` against FFmpeg 9.1 and the
+  9.0.2 headers used by the Linux/macOS release builds. The native Windows
+  release build and standalone packaging smoke test remain to be run.
+
 ## Architecture audit (2026-11-30 to 2026-12-02)
 
 `deslop-please` 0.2.0 reported 78 findings at `401c835` and zero
