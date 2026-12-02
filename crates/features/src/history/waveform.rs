@@ -11,7 +11,7 @@ use gpui::{
     ParentElement as _, Pixels, Styled as _, Window, canvas, div, fill, point, px, size,
 };
 use style::chat::{MSG_WAVEFORM_BAR, MSG_WAVEFORM_MAX, MSG_WAVEFORM_MIN, MSG_WAVEFORM_SKIP};
-use style::{ColorId, ColorRef};
+use style::color::{ColorId, ColorRef};
 use ui::color;
 
 use crate::px_of;

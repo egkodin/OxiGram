@@ -2,101 +2,52 @@
 //! pinned to the bottom that loads older and newer pages as the user
 //! scrolls toward them.
 
-mod album;
-mod animated;
-mod attach;
-mod authors;
-mod body;
-mod bubble;
-mod calendar;
-mod chat_search;
-mod checklist;
-mod comments;
-mod compose;
-mod contact;
+mod browsing;
+use crate::presentation::date_format;
+use browsing::{
+    calendar, chat_search, dates, gestures, jump, pinned, pinned_section, pull_next, scroll_date,
+    sponsored, thread_section, top_bar, unread,
+};
+mod writing;
+use writing::{
+    attach, drafts, drop_area, field_bar, schedule_box, send_files_box, send_menu, voice,
+};
+mod picker;
+use picker::EmojiPanel;
+mod attachments;
+use attachments::{
+    animated, documents, file_row, inline_video, media_video, media_view, picture, round_seek,
+    video, view_once,
+};
+mod rows;
+use rows::{
+    album, authors, body, bubble, comments, headers, inline_emoji, large_emoji, location, photo,
+    web_page,
+};
+mod actions;
+use actions::{
+    reacting, reaction_motion, reactions, reactions_box, read_date, selection, userpics_row,
+    who_reacted,
+};
 mod contact_status;
-mod dates;
-mod delete;
-mod documents;
-mod drafts;
-mod drop_area;
-mod emoji_packs;
-mod emoji_panel;
-mod field_bar;
-mod file_row;
-mod forwarding;
-mod gestures;
-mod gif_panel;
 mod grouped_layout;
-mod headers;
-mod inline_emoji;
-mod inline_video;
-mod jump;
-mod large_emoji;
 pub(crate) mod layout;
-mod link_menus;
-mod location;
-mod media_video;
-mod media_view;
-mod round_float;
-mod round_seek;
+use layout::pills;
 pub(crate) use media_view::{Entry as MediaEntry, Kind as MediaKind, open as open_media};
+use picture::cache as picture_cache;
 pub(crate) use picture_cache::init as init_picture_cache;
-mod menu;
-mod music;
-mod photo;
-mod picture_cache;
-mod pinned;
-mod pinned_section;
-mod poll;
-mod pull_next;
-mod reacting;
-mod reaction_motion;
-mod reactions;
-mod reactions_box;
-mod read_date;
-mod save_as;
-mod schedule_box;
-mod scheduled_section;
-mod scroll_date;
-mod search_tags;
+use rows::content::{checklist, contact, poll, special};
 mod seen;
-mod selection;
-mod send_files_box;
-mod send_menu;
-mod service;
-pub(crate) use service::ttl as format_ttl;
-mod special;
 mod spoiler;
-mod sponsored;
-mod sticker;
-mod sticker_panel;
-mod sticker_set_box;
 mod sync;
 mod text;
-mod thread_section;
-mod top_bar;
-mod unread;
-mod upload;
-mod userpics_row;
-mod video;
-mod view_once;
-mod voice;
-mod voice_note;
-pub(crate) use voice_note::queue_voice;
 mod waveform;
 
-pub use menu::preset_message_abilities;
+pub use actions::preset_message_abilities;
 pub use voice::preset_voice_samples;
-mod web_page;
-mod who_reacted;
-mod write_bars;
 
-pub(crate) use self::headers::Replied;
 pub(crate) use self::layout::short_count;
-pub(crate) use self::service::text as service_text;
 pub(crate) use self::text::Link;
-pub(crate) use self::video::duration_text;
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -105,27 +56,34 @@ use std::sync::Arc;
 use chrono::Local;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement, Render, SharedString, Styled,
-    Subscription, Window, div, list, px,
+    Anchor, AnyElement, App, ClickEvent, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement,
+    Pixels, Point, Render, SharedString, Styled, Subscription, Window, div, list, px,
 };
 use model::history::Page;
 use model::message::{Content, Message, Service, Topic};
 use model::thread::Key;
 use model::{ChatId, FileId, MessageId, State};
-use style::{ColorId, ColorRef};
-use ui::color;
+use style::color::{ColorId, ColorRef};
+use ui::{PopupMenu, color};
 
 use self::authors::{sender_color, sender_face};
 use self::bubble::{Item, Run};
 use crate::Store;
 use crate::lang::strings;
 use crate::layers::Layers;
+use crate::message_presentation::{Replied, service};
+
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+type OnLink = Rc<dyn Fn(Link, &mut Window, &mut App)>;
 
 /// Pixels of content the list lays out past each edge.
 const OVERDRAW: f32 = 1000.0;
 /// Within this many messages of an end the next page loads.
 const PRELOAD: usize = 20;
+const TOAST_DURATION: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// The same as the chat list's (`kUserpicPriority`).
 const USERPIC_PRIORITY: i32 = 1;
 
@@ -196,7 +154,7 @@ pub(crate) struct HistoryView {
     selection: selection::Selection,
     drag: Option<selection::Drag>,
     /// The open message menu, at the window point it opened.
-    menu: Option<menu::OpenMenu>,
+    menu: Option<actions::OpenMenu>,
     pins: pinned::Pins,
     /// The message jumped to, shaded for a moment.
     highlight: Option<MessageId>,
@@ -209,13 +167,14 @@ pub(crate) struct HistoryView {
     thread: Option<thread_section::ThreadHead>,
     /// The ad after the last post, its item after the messages.
     ad: sponsored::Ad,
-    compose: compose::Compose,
-    emoji: emoji_panel::EmojiPanel,
+    compose: writing::Compose,
+    emoji: EmojiPanel,
     drop_zones: Option<drop_area::DropZones>,
     voice: voice::Voice,
     focus: FocusHandle,
     _subscription: Subscription,
     _player_subscription: Subscription,
+    _field_subscription: Subscription,
     _lottie_subscription: Subscription,
     motions: reaction_motion::Motions,
 }
@@ -229,7 +188,7 @@ impl std::fmt::Debug for HistoryView {
 }
 
 pub(crate) fn bind_keys(cx: &mut gpui::App) {
-    delete::bind_keys(cx);
+    actions::bind_delete_keys(cx);
     media_view::bind_keys(cx);
     field_bar::bind_keys(cx);
 }
@@ -246,9 +205,20 @@ impl HistoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         store.update(cx, |store, cx| store.open_chat(key, cx));
-        let placeholder = compose::placeholder(store.read(cx).state(), key, cx);
+        let placeholder = writing::placeholder(store.read(cx).state(), key, cx);
         let draft = drafts::Draft::load(store.read(cx).state(), key);
-        let compose = compose::Compose::new(placeholder, draft, window, cx);
+        let compose = writing::Compose::new(placeholder, draft, window, cx);
+        let field_subscription = cx.subscribe(&compose.field, |view, _, event, cx| {
+            use ui::TextAreaEvent;
+            match event {
+                TextAreaEvent::Submitted => view.send(model::send::SendOptions::default(), cx),
+                TextAreaEvent::Changed => {
+                    view.draft_changed(cx);
+                    cx.notify();
+                }
+                TextAreaEvent::Focused | TextAreaEvent::Blurred => {}
+            }
+        });
         cx.on_release(move |this, cx| {
             this.save_draft(cx);
             this.store.update(cx, |store, cx| store.close_chat(key, cx));
@@ -318,12 +288,13 @@ impl HistoryView {
             thread: None,
             ad: sponsored::Ad::default(),
             compose,
-            emoji: emoji_panel::EmojiPanel::new(),
+            emoji: EmojiPanel::new(),
             drop_zones: None,
             voice: voice::Voice::default(),
             focus,
             _subscription: subscription,
             _player_subscription: player_subscription,
+            _field_subscription: field_subscription,
             _lottie_subscription: crate::lottie::observe(cx),
             motions: reaction_motion::Motions::default(),
         };
@@ -357,6 +328,15 @@ impl HistoryView {
     }
 
     /// Brings the list in line with the store's history.
+    /// Hides the bar until a newer message is pinned.
+    // shortcut: hidden until oxigram restarts; tdesktop keeps it in the session settings, which come with M7.
+    fn hide_pinned_bar(&mut self, cx: &mut Context<Self>) {
+        let history = self.store.read(cx).state().history(self.key());
+        self.pins
+            .hide(history.and_then(|history| history.pinned().last().copied()));
+        cx.notify();
+    }
+
     fn sync(&mut self, cx: &mut Context<Self>) {
         let Some(history) = self.store.read(cx).state().history(self.key()) else {
             return;
@@ -475,8 +455,8 @@ impl HistoryView {
         let next = self.shown.get(last + 1);
         let now = Local::now();
         let tz = Local;
-        let day = layout::day(message.date, &tz);
-        let date_badge = (previous.and_then(|p| layout::day(p.date, &tz)) != day)
+        let day = date_format::day(message.date, &tz);
+        let date_badge = (previous.and_then(|p| date_format::day(p.date, &tz)) != day)
             .then_some(day)
             .flatten()
             .map(|day| self.date_badge(&message, day, &now, cx));
@@ -495,27 +475,26 @@ impl HistoryView {
         let on_author = author
             .as_ref()
             .map(|(author, _)| self.on_sender(author.sender, false, cx));
-        let is_read = state
-            .chats
+        let is_read = state.chats()
             .chat(self.chat)
             .is_some_and(|chat| chat.last_read_outbox >= message.id)
             // Nobody has read what is not sent yet.
             && message.schedule.is_none();
         let time = match message.schedule {
             Some(model::message::Schedule::WhenOnline) => String::new(),
-            _ => layout::time(message.date, &tz),
+            _ => date_format::time(message.date, &tz),
         };
         let color_index = sender_color(state, &message);
         let reply = message.reply_to.as_ref().map(|reply_to| {
             let replied = self.replied(state, reply_to.chat, reply_to.message);
-            headers::reply(strings(cx), &state.chats, reply_to, replied, |replied| {
+            headers::reply(strings(cx), state.chats(), reply_to, replied, |replied| {
                 sender_color(state, replied)
             })
         });
         let forward = self.forward_header(&message, state, cx);
         let via = message
             .via_bot
-            .and_then(|bot| headers::via(strings(cx), &state.chats, bot));
+            .and_then(|bot| headers::via(strings(cx), state.chats(), bot));
         let comments = self.comments(&message, cx);
         // An album's reactions are its first message's, as tdesktop shows.
         let reacted = album
@@ -608,7 +587,75 @@ impl HistoryView {
 
     /// A click on the reply box jumps to the replied message in this chat.
     // shortcut: replies to other chats and stories do not open them; with chat switching from the history (M8) and stories (M11).
-    fn on_reply(&self, message: &Message, cx: &Context<Self>) -> Option<bubble::OnClick> {
+    /// Escape: drops the selection, else closes the search, else cancels
+    /// the reply or edit, else leaves the section (`HistoryWidget::escape`);
+    /// `false` when there was none of them.
+    pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        self.clear_selection(cx)
+            || self.close_search(cx)
+            || self.cancel_field_bar(cx)
+            || self.close_section(cx)
+    }
+
+    fn set_section(&mut self, section: pinned_section::Section, cx: &mut Context<Self>) {
+        self.section = section;
+        self.clear_selection(cx);
+        self.shown.clear();
+        self.list.reset(0);
+        self.unread_bar_index = None;
+        self.sync(cx);
+        cx.notify();
+    }
+
+    fn schedule_swipe_reply(
+        &mut self,
+        id: MessageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<()> {
+        let generation = self.generation;
+        let abilities = self.abilities_of(&[id], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if abilities.await.first().is_some_and(|a| a.can_be_replied) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if generation == this.generation
+                        && this.can_swipe_reply(cx)
+                        && this.shown.iter().any(|message| message.id == id)
+                    {
+                        this.reply_to(id, window, cx);
+                    }
+                });
+            }
+        })
+    }
+
+    fn present_menu(
+        &mut self,
+        menu: Entity<PopupMenu>,
+        position: Point<Pixels>,
+        corner: Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if menu.read(cx).is_empty() {
+            return;
+        }
+        menu.update(cx, |menu, _| menu.use_parent_dismissal());
+        let subscription = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.menu = None;
+            cx.notify();
+        });
+        menu.read(cx).focus_handle(cx).focus(window, cx);
+        self.menu = Some(actions::OpenMenu::new(menu, position, corner, subscription));
+        cx.notify();
+    }
+
+    fn show_forward_destination(&mut self, chat: ChatId, cx: &mut Context<Self>) {
+        self.clear_selection(cx);
+        cx.emit(HistoryEvent::OpenChat(chat));
+    }
+
+    fn on_reply(&self, message: &Message, cx: &Context<Self>) -> Option<OnClick> {
         let reply_to = message
             .reply_to
             .as_ref()
@@ -620,7 +667,7 @@ impl HistoryView {
         }))
     }
 
-    fn on_link(&self, message: MessageId, cx: &Context<Self>) -> body::OnLink {
+    fn on_link(&self, message: MessageId, cx: &Context<Self>) -> OnLink {
         let weak = cx.weak_entity();
         Rc::new(move |link, window, cx| {
             let _ = weak.update(cx, |this, cx| match link {
@@ -642,7 +689,7 @@ impl HistoryView {
         &mut self,
         message: &Message,
         service: &Service,
-        date_badge: Option<bubble::DateBadge>,
+        date_badge: Option<pills::DateBadge>,
         has_unread_bar: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -654,8 +701,8 @@ impl HistoryView {
             Service::Pinned(id) => self.replied(state, self.chat, *id),
             _ => Replied::Loading,
         };
-        let text = state.chats.chat(self.chat).and_then(|chat| {
-            service::text(strings(cx), &state.chats, chat, message, service, pinned)
+        let text = state.chats().chat(self.chat).and_then(|chat| {
+            service::text(strings(cx), state.chats(), chat, message, service, pinned)
         });
         bubble::service_element(date_badge, has_unread_bar, text.map(SharedString::from), cx)
     }
@@ -705,6 +752,9 @@ impl Render for HistoryView {
         self.gestures.feedback.animate(window);
         self.tick_voice(window, cx);
         self.tick_inline(window, cx);
+        self.emoji.tick_preview(window, cx);
+        media_video::drop_retired(window, cx);
+        crate::lottie::drop_retired(window, cx);
         if std::mem::take(&mut self.needs_preload_check) {
             // New items are measured only by this frame's layout.
             let weak = cx.weak_entity();
@@ -727,6 +777,8 @@ impl Render for HistoryView {
         let is_chat = self.section == pinned_section::Section::Chat;
         let bar = if self.selection.selected_count() > 0 {
             self.selection_bar(cx)
+        } else if matches!(self.section, pinned_section::Section::Scheduled { .. }) {
+            self.scheduled_bar(cx)
         } else if !is_chat {
             self.pinned_section_bar(cx)
         } else if let Some(bar) = self.search_bar(cx).or_else(|| self.thread_bar(cx)) {
@@ -757,7 +809,7 @@ impl Render for HistoryView {
         // shortcut: a plain color instead of the chat wallpaper, which comes with backgrounds in M6.
         let has_field = is_chat && self.search.is_none();
         let can_attach = has_field
-            && self.store.read(cx).state().chats.writing(self.chat)
+            && self.store.read(cx).state().chats().writing(self.chat)
                 == model::rights::Writing::Field;
         div()
             .relative()
@@ -796,7 +848,9 @@ impl Render for HistoryView {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .on_scroll(cx.listener(Self::on_history_scroll))
+                    .on_scroll(cx.listener(|this, event, window, cx| {
+                        this.on_history_scroll(event, Self::schedule_swipe_reply, window, cx);
+                    }))
                     .child(
                         list(self.list.clone(), move |index, _, cx: &mut App| {
                             weak.update(cx, |this, cx| this.item(index, cx))
@@ -808,7 +862,15 @@ impl Render for HistoryView {
                     .children(crate::swipe::back_badge(self.gestures.feedback.value(), cx))
                     .children(self.pull_indicator(window, cx))
                     .children(self.floating_date(cx))
-                    .children(self.round_float(cx))
+                    .children({
+                        let weak = cx.weak_entity();
+                        self.round_float(
+                            move |id, cx| {
+                                let _ = weak.update(cx, |this, cx| this.jump_to(id, cx));
+                            },
+                            cx,
+                        )
+                    })
                     // shortcut: no down button in the pinned section; it comes with the section stack (M8).
                     .children(
                         is_chat
@@ -819,7 +881,7 @@ impl Render for HistoryView {
             )
             .children(self.pinned_section_button(cx))
             .children(self.search_results_bar(cx))
-            .children(has_field.then(|| self.compose_bar(window, cx)))
+            .children(has_field.then(|| self.compose_bar(window, |cx| self.emoji_button(cx), cx)))
             .children(has_field.then(|| self.emoji_panel(window, cx)).flatten())
             .children(can_attach.then(|| self.drop_area(cx)).flatten())
             .children(can_attach.then(|| self.voice_overlay(cx)).flatten())

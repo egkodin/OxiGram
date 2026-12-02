@@ -199,6 +199,10 @@ impl Phase {
         })
     }
 
+    fn reached(&self, duration: Duration) -> bool {
+        self.start.elapsed() >= duration
+    }
+
     fn report(&self, drawer: &Drawer, cx: &mut AsyncApp) -> anyhow::Result<()> {
         let after = sample()?;
         let seconds = self.start.elapsed().as_secs_f64();
@@ -226,7 +230,7 @@ impl Phase {
 /// Leaves the chat alone for `QUIET`, drawing what changes.
 async fn quiet(name: &'static str, drawer: &mut Drawer, cx: &mut AsyncApp) -> anyhow::Result<()> {
     let phase = Phase::start(name, drawer, cx)?;
-    while phase.start.elapsed() < QUIET {
+    while !phase.reached(QUIET) {
         drawer.draw_if_changed(cx)?;
         cx.background_executor().timer(FRAME).await;
     }
@@ -257,7 +261,7 @@ async fn scrolling(
             travelled = 0.0;
             direction = -direction;
         }
-        if phase.start.elapsed() >= SAMPLE_EVERY {
+        if phase.reached(SAMPLE_EVERY) {
             phase.report(drawer, cx)?;
             phase = Phase::start(name, drawer, cx)?;
         }

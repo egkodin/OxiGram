@@ -2,45 +2,33 @@
 //! takes its sizes and colors from the matching `style` struct.
 
 pub mod anim;
-mod brand;
-mod button;
-mod checkbox;
+mod controls;
 mod font;
-mod icon;
+mod visuals;
 #[macro_use]
 mod input;
 mod label;
 mod layer;
 mod popup_menu;
-mod qr;
 mod radial;
-mod ripple;
-mod round_image;
-mod settings_button;
 mod text_area;
 mod text_buffer;
 mod theme;
-mod userpic;
 
 use std::borrow::Cow;
 
 use gpui::App;
 
-pub use brand::brand_logo;
-pub use button::{CrossButton, IconButton, LinkButton, RoundButton};
-pub use checkbox::{Checkbox, Checked};
+pub use controls::*;
 pub use font::{FONT_FAMILY, font, font_height, text_style};
-pub use icon::{IconView, icon, icon_size};
 pub use input::{Corrector, InputEvent, InputField, InputMode, Paste};
 pub use label::{FlatLabel, Markup};
 pub use layer::BoxFrame;
 pub use popup_menu::{MenuTone, PopupMenu};
-pub use qr::{QrCode, QrData, QrError};
 pub use radial::{InfiniteRadial, RadialState, paint_arc};
-pub use settings_button::SettingsButton;
-pub use text_area::{SubmitKey, TextArea, TextAreaEvent};
+pub use text_area::{SubmitKey, SubmitPolicy, TextArea, TextAreaEvent};
 pub use theme::{Theme, color, hsla};
-pub use userpic::{Userpic, UserpicSource, initials, jpeg_image, peer_palette_index};
+pub use visuals::*;
 
 /// The fonts tdesktop bundles (`lib_ui/fonts`); Vazirmatn covers Arabic script.
 const FONTS: [&[u8]; 6] = [

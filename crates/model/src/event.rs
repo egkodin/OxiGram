@@ -1,12 +1,42 @@
 use futures::{Stream, StreamExt as _, future};
-use td_api::enums::{OptionValue, Update};
+use td_api::enums::{ConnectionState as TdConnectionState, OptionValue, Update};
 
 use crate::auth::{self, Terms, TermsId};
 use crate::chats::Change;
 use crate::downloads;
 use crate::history;
 use crate::ids::UserId;
-use crate::state::{ConnectionState, UnreadMessages};
+
+/// Unread messages in a list and those of them in unmuted chats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnreadMessages {
+    pub count: i32,
+    pub unmuted: i32,
+}
+
+/// How TDLib's connection to Telegram stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ConnectionState {
+    WaitingForNetwork,
+    ConnectingToProxy,
+    #[default]
+    Connecting,
+    /// Connected and fetching what changed while offline.
+    Updating,
+    Ready,
+}
+
+impl From<TdConnectionState> for ConnectionState {
+    fn from(state: TdConnectionState) -> Self {
+        match state {
+            TdConnectionState::WaitingForNetwork(_) => Self::WaitingForNetwork,
+            TdConnectionState::ConnectingToProxy(_) => Self::ConnectingToProxy,
+            TdConnectionState::Connecting(_) => Self::Connecting,
+            TdConnectionState::Updating(_) => Self::Updating,
+            TdConnectionState::Ready(_) => Self::Ready,
+        }
+    }
+}
 
 /// A state change, converted from a TDLib update.
 #[derive(Debug, Clone, PartialEq, Eq)]

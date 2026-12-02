@@ -10,6 +10,9 @@ use gpui::{
 };
 use i18n::key;
 use model::{ChatId, FileId, UserId};
+use style::color::{ColorId, ColorRef};
+use style::geometry::Margins;
+use style::icons::{Icon, IconMask, MonoIcon};
 use style::info::{
     INFO_PROFILE_COVER, INFO_PROFILE_LABELED_BUTTON_QR, INFO_PROFILE_LABELED_BUTTON_QR_INSET,
     INFO_PROFILE_MEGAGROUP_COVER,
@@ -26,14 +29,12 @@ use style::settings::{
     SETTINGS_USERNAME_TOP,
 };
 use style::widgets::{DEFAULT_FLAT_LABEL, DEFAULT_TOAST};
-use style::{ColorId, ColorRef, Icon, IconMask, Margins, MonoIcon};
 use ui::{IconButton, Userpic, color, font, font_height};
 
 use super::search::{Entry, Target};
 use super::{Env, PageId, rows};
 use crate::dialogs::photo_userpic;
 use crate::lang::{format_phone, tr};
-use crate::links::Targets;
 use crate::px_of;
 
 /// `kUserpicPriority`-like: the cover's photo comes before lists.
@@ -289,14 +290,14 @@ pub(super) fn entries() -> impl Iterator<Item = &'static Entry> {
 pub(super) struct MainPage {
     env: Env,
     requested: HashSet<FileId>,
-    scale: gpui::Entity<super::scale::ScaleRow>,
+    scale: gpui::Entity<super::application::scale::ScaleRow>,
     _store: Subscription,
 }
 
 impl MainPage {
     pub(super) fn new(env: Env, cx: &mut Context<Self>) -> Self {
-        let store = cx.observe(&env.targets.store, |_, _, cx| cx.notify());
-        let scale = cx.new(|_| super::scale::ScaleRow::new(env.clone()));
+        let store = cx.observe(env.store(), |_, _, cx| cx.notify());
+        let scale = cx.new(|_| super::application::scale::ScaleRow::new(env.clone()));
         Self {
             env,
             requested: HashSet::new(),
@@ -306,7 +307,7 @@ impl MainPage {
     }
 
     fn me(&self, cx: &App) -> Option<UserId> {
-        self.env.targets.store.read(cx).state().me
+        self.env.store().read(cx).state().me
     }
 
     fn download(&mut self, file: FileId, cx: &mut Context<Self>) {
@@ -315,8 +316,7 @@ impl MainPage {
         }
         let task = self
             .env
-            .targets
-            .store
+            .store()
             .read(cx)
             .session()
             .download_file(file, USERPIC_PRIORITY);
@@ -326,11 +326,11 @@ impl MainPage {
     /// `Settings::Cover`: the userpic, name, phone, username and QR button.
     fn cover(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let me = self.me(cx)?;
-        let state = self.env.targets.store.read(cx).state();
-        let user = state.chats.user(me)?;
+        let state = self.env.store().read(cx).state();
+        let user = state.chats().user(me)?;
         let name = user.name();
         let (userpic, missing) =
-            photo_userpic(&state.chats, user.photo.as_ref(), user.accent_color, &name);
+            photo_userpic(state.chats(), user.photo.as_ref(), user.accent_color, &name);
         let has_photo = user.photo.is_some();
         let phone = format_phone(user.phone.expose());
         let username = user.username.clone();
@@ -369,10 +369,9 @@ impl MainPage {
                         .child(Userpic::new(px_of(st.photo.photo_size), userpic))
                         .on_click(move |_, window, cx| {
                             if has_photo {
-                                let targets = &photos.targets;
                                 crate::info::open_user_photos(
-                                    targets.store.clone(),
-                                    targets.layers.clone(),
+                                    photos.store().clone(),
+                                    photos.layers().clone(),
                                     me,
                                     link_name.clone(),
                                     window,
@@ -416,7 +415,7 @@ impl MainPage {
                 .child(div().absolute().right(qr_right).top(qr_top).child(
                     IconButton::new("settings-qr", &INFO_PROFILE_LABELED_BUTTON_QR).on_click(
                         move |_, window, cx| {
-                            super::qr_box::show(&env, ChatId(me.0), window, cx);
+                            super::identity::qr_box::show(&env, ChatId(me.0), window, cx);
                         },
                     ),
                 ))
@@ -456,7 +455,7 @@ fn username_clicked(env: &Env, username: &str, window: &mut Window, cx: &mut App
                 "https://t.me/{username}"
             )));
             let text = tr(cx, key::lng_username_copied);
-            env.targets.layers.update(cx, |layers, cx| {
+            env.layers().update(cx, |layers, cx| {
                 layers.show_toast(text, &DEFAULT_TOAST, crate::toast::DEFAULT_DURATION, cx);
             });
         }
@@ -470,9 +469,9 @@ fn run(action: Action, env: &Env, window: &mut Window, cx: &mut App) {
         Action::Open(page) => env.open(page, window, cx),
         Action::Faq => cx.open_url(&tr(cx, key::lng_settings_faq_link)),
         Action::Features => cx.open_url(&tr(cx, key::lng_telegram_features_url)),
-        Action::PowerSaving => super::power_box::show(env, window, cx),
-        Action::Language => super::language_box::show(env, window, cx),
-        Action::SendGift => super::gift_box::show(env, window, cx),
+        Action::PowerSaving => super::application::power_box::show(env, window, cx),
+        Action::Language => super::application::language_box::show(env, window, cx),
+        Action::SendGift => super::subscriptions::gift_box::show(env, window, cx),
         Action::AskQuestion => ask_question(env, window, cx),
     }
 }
@@ -485,31 +484,24 @@ fn ask_question(env: &Env, window: &mut Window, cx: &mut App) {
     args.confirm_text = Some(tr(cx, key::lng_settings_ask_ok));
     args.cancel_text = Some(tr(cx, key::lng_settings_faq_button));
     args.strict_cancel = true;
-    let targets = env.targets.clone();
+    let support = env.clone();
     args.confirmed = Some(std::rc::Rc::new(move |window, cx| {
-        open_support(&targets, window, cx);
+        open_support(&support, window, cx);
     }));
     args.cancelled = Some(std::rc::Rc::new(|_, cx| {
         cx.open_url(&tr(cx, key::lng_settings_faq_link));
     }));
-    crate::boxes::confirm(&env.targets.layers, args, window, cx);
+    crate::boxes::confirm(env.layers(), args, window, cx);
 }
 
-fn open_support(targets: &Targets, window: &mut Window, cx: &mut App) {
-    let task = crate::store::spawn(targets.store.read(cx).session().support_chat(), cx);
-    let targets = targets.clone();
+fn open_support(env: &Env, window: &mut Window, cx: &mut App) {
+    let task = crate::store::spawn(env.store().read(cx).session().support_chat(), cx);
+    let env = env.clone();
     window
         .spawn(cx, async move |cx| {
             let result = task.await;
             let _ = cx.update(|window, cx| match result {
-                Ok(chat) => {
-                    targets
-                        .layers
-                        .update(cx, |layers, cx| layers.close_all(window, cx));
-                    targets
-                        .dialogs
-                        .update(cx, |dialogs, cx| dialogs.select(chat, cx));
-                }
+                Ok(chat) => env.open_chat(chat, window, cx),
                 Err(error) => tracing::warn!(%error, "opening the support chat failed"),
             });
         })
@@ -518,11 +510,11 @@ fn open_support(targets: &Targets, window: &mut Window, cx: &mut App) {
 
 /// "My Account" and the menu's "Edit info": the own profile over Settings.
 pub(super) fn open_my_profile(env: &Env, window: &mut Window, cx: &mut App) {
-    let Some(me) = env.targets.store.read(cx).state().me else {
+    let Some(me) = env.store().read(cx).state().me else {
         return;
     };
     // A private chat's id is its user's id.
-    crate::info::show_above(env.targets.clone(), ChatId(me.0), window, cx);
+    env.open_profile(ChatId(me.0), window, cx);
 }
 
 impl Render for MainPage {

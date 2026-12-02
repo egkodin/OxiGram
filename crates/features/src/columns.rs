@@ -32,7 +32,7 @@ impl Layout {
     }
 }
 
-fn logical(value: style::Px) -> f32 {
+fn logical(value: style::geometry::Px) -> f32 {
     f32::from(crate::px_of(value))
 }
 

@@ -7,12 +7,12 @@ use gpui::{
     prelude::*, px,
 };
 use style::basic::{SHAKE_DURATION, SHAKE_SHIFT, UNIVERSAL_DURATION};
+use style::color::{ColorId, ColorRef};
 use style::intro::{
     INTRO_CODE_DIGIT_BORDER_WIDTH, INTRO_CODE_DIGIT_FONT, INTRO_CODE_DIGIT_HEIGHT,
     INTRO_CODE_DIGIT_SKIP,
 };
 use style::layers::BOX_RADIUS;
-use style::{ColorId, ColorRef};
 use ui::anim::{Easing, Simple, shake};
 use ui::{color, font, font_height};
 

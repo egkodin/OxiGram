@@ -3,10 +3,11 @@
 //! buttons, and the links under them.
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+    AnyElement, AnyView, App, InteractiveElement as _, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, linear_color_stop, linear_gradient, px,
 };
 use model::Environment;
+use style::color::{ColorId, ColorRef};
 use style::intro::{
     INTRO_BACK_BUTTON, INTRO_COVER_DESCRIPTION, INTRO_COVER_DESCRIPTION_TOP, INTRO_COVER_HEIGHT,
     INTRO_COVER_ICON_TOP, INTRO_COVER_ICONS_MIN_SKIP, INTRO_COVER_LEFT, INTRO_COVER_MAX_WIDTH,
@@ -16,12 +17,10 @@ use style::intro::{
     INTRO_STEP_WIDTH, INTRO_TERMS_BOTTOM, INTRO_TERMS_LABEL, INTRO_TITLE, INTRO_TITLE_TOP,
 };
 use style::widgets::{BUTTON_RADIUS, DEFAULT_FLAT_LABEL, DEFAULT_LINK_BUTTON};
-use style::{ColorId, ColorRef};
 use ui::anim::{Easing, interpolate};
 use ui::{FlatLabel, IconButton, LinkButton, Markup, RoundButton, color, font_height, icon_size};
 
-use super::Intro;
-use super::step::{Geometry, Header, Step, StepError};
+use super::step::{Geometry, Header, StepError};
 use crate::lang::tr;
 use crate::px_of;
 
@@ -49,7 +48,7 @@ pub(crate) fn controls_top(has_cover: bool) -> Pixels {
 
 pub(crate) struct DepartingFrame<'a> {
     pub header: &'a Header,
-    pub step: &'a Step,
+    pub step: AnyView,
     pub had_cover: bool,
     pub backwards: bool,
 }
@@ -58,7 +57,7 @@ pub(crate) struct DepartingFrame<'a> {
 pub(crate) struct Frame<'a> {
     pub geometry: Geometry,
     pub header: &'a Header,
-    pub step: &'a Step,
+    pub step: AnyView,
     pub error: Option<(&'a StepError, f32)>,
     pub departing: Option<DepartingFrame<'a>>,
     pub progress: f32,
@@ -75,8 +74,20 @@ fn lerp(from: Pixels, to: Pixels, t: f32) -> Pixels {
     px(interpolate(f32::from(from), f32::from(to), t))
 }
 
+pub(super) enum Action {
+    Submit,
+    Back,
+    Language(String),
+    Reset,
+    Terms,
+}
+
 impl Frame<'_> {
-    pub fn render(self, intro: Entity<Intro>, _window: &mut Window, cx: &mut App) -> AnyElement {
+    pub(super) fn render(
+        self,
+        cx: &App,
+        on_action: impl Fn(Action, &mut Window, &mut App) + Clone + 'static,
+    ) -> AnyElement {
         let g = self.geometry;
         let has_cover = self.header.has_cover;
         let p = self.progress;
@@ -128,7 +139,7 @@ impl Frame<'_> {
                 CURRENT,
                 g,
                 self.header,
-                self.step,
+                &self.step,
                 self.error,
                 Pixels::ZERO,
                 1.0,
@@ -145,13 +156,13 @@ impl Frame<'_> {
                 ))
                 .child(moving_body(
                     g,
-                    departing.step,
+                    &departing.step,
                     p * f32::from(g.height - body_top(g, departing.had_cover)),
                     1.0 - p,
                 ))
                 .child(moving_body(
                     g,
-                    self.step,
+                    &self.step,
                     (1.0 - p) * f32::from(g.height - body_top(g, has_cover)),
                     p,
                 ))
@@ -168,7 +179,7 @@ impl Frame<'_> {
                         DEPARTING,
                         g,
                         departing.header,
-                        departing.step,
+                        &departing.step,
                         None,
                         px(was_x),
                         1.0 - Easing::EaseOutCirc.apply(p),
@@ -181,7 +192,7 @@ impl Frame<'_> {
                         CURRENT,
                         g,
                         self.header,
-                        self.step,
+                        &self.step,
                         None,
                         px(now_x),
                         Easing::EaseInCirc.apply(p),
@@ -203,18 +214,17 @@ impl Frame<'_> {
             }
         };
         if back_alpha > 0.0 {
-            let intro = intro.clone();
+            let on_action = on_action.clone();
             root = root.child(
                 div()
                     .absolute()
                     .left_0()
                     .top(controls_top)
                     .opacity(back_alpha)
-                    .child(IconButton::new("intro-back", &INTRO_BACK_BUTTON).on_click(
-                        move |_, window, cx| {
-                            intro.update(cx, |intro, cx| intro.back_clicked(window, cx))
-                        },
-                    )),
+                    .child(
+                        IconButton::new("intro-back", &INTRO_BACK_BUTTON)
+                            .on_click(move |_, window, cx| on_action(Action::Back, window, cx)),
+                    ),
             );
         }
 
@@ -243,18 +253,17 @@ impl Frame<'_> {
         if self.next_shown > 0.0
             && let Some(text) = next_text
         {
-            let intro = intro.clone();
+            let on_action = on_action.clone();
             root = root.child(
                 div()
                     .absolute()
                     .left((g.width - px_of(INTRO_NEXT_BUTTON.width)) / 2.0)
                     .top(real_next_top)
                     .opacity(self.next_shown)
-                    .child(RoundButton::new("intro-next", next_style, text).on_click(
-                        move |_, window, cx| {
-                            intro.update(cx, |intro, cx| intro.submit_clicked(window, cx))
-                        },
-                    )),
+                    .child(
+                        RoundButton::new("intro-next", next_style, text)
+                            .on_click(move |_, window, cx| on_action(Action::Submit, window, cx)),
+                    ),
             );
         }
 
@@ -267,7 +276,7 @@ impl Frame<'_> {
         {
             let link_height = font_height(DEFAULT_LINK_BUTTON.font);
             let pack = link.pack.clone();
-            let session = intro.read(cx).shared().store.read(cx).session().clone();
+            let on_action = on_action.clone();
             root = root.child(
                 div()
                     .absolute()
@@ -278,13 +287,15 @@ impl Frame<'_> {
                     .justify_center()
                     .child(
                         LinkButton::new("intro-language", &DEFAULT_LINK_BUTTON, link.text.clone())
-                            .on_click(move |_, _, cx| crate::lang::switch_to(&session, &pack, cx)),
+                            .on_click(move |_, window, cx| {
+                                on_action(Action::Language(pack.clone()), window, cx)
+                            }),
                     ),
             );
         }
 
         if self.reset_button {
-            let intro = intro.clone();
+            let on_action = on_action.clone();
             root = root.child(
                 div()
                     .absolute()
@@ -301,8 +312,7 @@ impl Frame<'_> {
                         )
                         .uppercase()
                         .on_click(move |_, window, cx| {
-                            let shared = intro.read(cx).shared().clone();
-                            super::errors::reset_account(&shared, window, cx);
+                            on_action(Action::Reset, window, cx);
                         }),
                     ),
             );
@@ -315,7 +325,7 @@ impl Frame<'_> {
                 Some((before, after)) => Markup::plain(before).link(&link).text(after),
                 None => Markup::plain(template.to_string()),
             };
-            let intro = intro.clone();
+            let on_action = on_action.clone();
             root = root.child(
                 div()
                     .absolute()
@@ -327,10 +337,7 @@ impl Frame<'_> {
                     .child(
                         FlatLabel::new("intro-terms", &INTRO_TERMS_LABEL, markup).on_link(
                             move |_, window, cx| {
-                                let shared = intro.read(cx).shared().clone();
-                                if let Some(terms) = intro.read(cx).terms(cx) {
-                                    super::terms::show(&shared.layers, terms, None, window, cx);
-                                }
+                                on_action(Action::Terms, window, cx);
                             },
                         ),
                     ),
@@ -387,7 +394,7 @@ fn step_layer(
     scope: &'static str,
     g: Geometry,
     header: &Header,
-    step: &Step,
+    step: &AnyView,
     error: Option<(&StepError, f32)>,
     dx: Pixels,
     alpha: f32,
@@ -401,7 +408,7 @@ fn step_layer(
         .w(g.width)
         .h(g.height)
         .opacity(alpha)
-        .child(div().absolute().inset_0().child(step.view()))
+        .child(div().absolute().inset_0().child(step.clone()))
         .children(header_labels(g, header, content_top, 1.0));
     if let Some((error, error_alpha)) = error {
         let top = content_top + header.error_top;
@@ -439,7 +446,7 @@ fn step_layer(
     layer
 }
 
-fn moving_body(g: Geometry, step: &Step, dy: f32, alpha: f32) -> gpui::Div {
+fn moving_body(g: Geometry, step: &AnyView, dy: f32, alpha: f32) -> gpui::Div {
     div()
         .absolute()
         .left_0()
@@ -447,7 +454,7 @@ fn moving_body(g: Geometry, step: &Step, dy: f32, alpha: f32) -> gpui::Div {
         .w(g.width)
         .h(g.height)
         .opacity(alpha)
-        .child(div().absolute().inset_0().child(step.view()))
+        .child(div().absolute().inset_0().child(step.clone()))
 }
 
 fn header_labels(g: Geometry, header: &Header, content_top: Pixels, alpha: f32) -> Vec<gpui::Div> {
@@ -532,8 +539,8 @@ fn cover(g: Geometry, top: Pixels, cx: &App) -> gpui::Div {
     let palette = &cx.global::<ui::Theme>().palette;
     let gradient = linear_gradient(
         180.0,
-        linear_color_stop(ui::hsla(palette.intro_cover_top_bg), 0.0),
-        linear_color_stop(ui::hsla(palette.intro_cover_bottom_bg), 1.0),
+        linear_color_stop(ui::hsla(palette.get(ColorId::IntroCoverTopBg)), 0.0),
+        linear_color_stop(ui::hsla(palette.get(ColorId::IntroCoverBottomBg)), 1.0),
     );
     let mark_size = px(76.0);
     div()

@@ -1,6 +1,11 @@
 //! The phone number step (`intro_phone.cpp`): a country, its calling code
 //! and the number.
 
+mod country_box;
+mod fields;
+
+pub(super) use country_box::bind_keys;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -19,9 +24,9 @@ use style::intro::{
 use style::widgets::DEFAULT_LINK_BUTTON;
 use ui::{InputEvent, InputField, LinkButton, Markup, color, font, icon_size};
 
-use super::country_box::{self, Entry};
+use self::country_box::Entry;
+use self::fields::{CodeCorrector, PhoneCorrector, groups_of};
 use super::errors;
-use super::phone_fields::{CodeCorrector, PhoneCorrector, groups_of};
 use super::step::{Geometry, Header, Kind, Shared, StepError, StepEvent, StepView};
 use crate::boxes;
 use crate::lang::tr;

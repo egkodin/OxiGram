@@ -9,20 +9,12 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait as _, StreamTrait as _};
 
 use crate::decode::Decoded;
+use crate::devices::{PlayError, output_stream};
 use crate::encode::RATE;
+use crate::{MAX_SPEED, MIN_SPEED};
 
 /// Positions count source samples in 32.32 fixed point.
 const ONE: u64 = 1 << 32;
-
-#[derive(Debug, thiserror::Error)]
-pub enum PlayError {
-    #[error("no audio output")]
-    NoDevice,
-    #[error("audio output")]
-    Device(#[from] cpal::Error),
-    #[error("the audio output takes {0} samples, which oxigram does not write")]
-    SampleFormat(cpal::SampleFormat),
-}
 
 struct Shared {
     samples: Arc<[i16]>,
@@ -156,10 +148,7 @@ impl Player {
 
     /// Plays `speed` times as fast (tdesktop offers 0.5 to 2).
     pub fn set_speed(&self, speed: f32) {
-        let step = fixed(
-            self.base_step
-                * f64::from(speed.clamp(crate::audio::MIN_SPEED, crate::audio::MAX_SPEED)),
-        );
+        let step = fixed(self.base_step * f64::from(speed.clamp(MIN_SPEED, MAX_SPEED)));
         self.shared.step.store(step, Ordering::Relaxed);
     }
 }
@@ -189,45 +178,6 @@ fn build_stream(
         }
     };
     output_stream(device, config, format, render)
-}
-
-/// An output stream that `render` fills with interleaved f32 frames, in
-/// whichever of f32 and i16 the device takes.
-pub(crate) fn output_stream(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    format: cpal::SampleFormat,
-    mut render: impl FnMut(&mut [f32]) + Send + 'static,
-) -> Result<cpal::Stream, PlayError> {
-    let on_error = |error: cpal::Error| tracing::warn!(%error, "the audio output failed");
-    let stream = match format {
-        cpal::SampleFormat::F32 => device.build_output_stream(
-            *config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| render(data),
-            on_error,
-            None,
-        )?,
-        cpal::SampleFormat::I16 => {
-            let mut scratch: Vec<f32> = Vec::new();
-            device.build_output_stream(
-                *config,
-                move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                    scratch.clear();
-                    scratch.resize(data.len(), 0.0);
-                    render(&mut scratch);
-                    for (out, &value) in data.iter_mut().zip(&scratch) {
-                        #[expect(clippy::cast_possible_truncation, reason = "clamped")]
-                        let sample = (value.clamp(-1.0, 1.0) * 32767.0) as i16;
-                        *out = sample;
-                    }
-                },
-                on_error,
-                None,
-            )?
-        }
-        other => return Err(PlayError::SampleFormat(other)),
-    };
-    Ok(stream)
 }
 
 #[cfg(test)]

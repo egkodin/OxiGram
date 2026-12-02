@@ -4,56 +4,26 @@
 //! button on the main page, the page's menu and close.
 // shortcut: a layer only, not the third column; tdesktop picks by the window's width.
 
-mod advanced;
-mod archive_box;
-mod blocked;
-mod business;
-mod calls;
-mod chat;
-mod device_box;
-mod folder_box;
-mod folder_chats_box;
-mod folders;
-mod gift_box;
-mod global_ttl;
-mod information;
-mod language_box;
+mod application;
+mod chat_settings;
+mod identity;
 mod main_page;
-mod messages_box;
-mod notifications;
-mod payment_box;
-mod personal_channel;
-mod power_box;
-mod premium;
-pub use premium::preset_premium_offer;
+mod navigation;
+mod privacy_access;
+mod subscriptions;
+pub use subscriptions::premium::preset_premium_offer;
 mod oxigram_page;
-mod premium_options;
-mod privacy;
-mod privacy_box;
-mod proxies_box;
-mod proxy_box;
-mod qr_box;
 mod rows;
-mod scale;
 mod search;
-mod self_destruct_box;
-mod session_box;
-mod sessions;
-mod stars;
-mod stars_box;
-mod storage;
-mod username_box;
-mod websites;
 
-pub(crate) use chat::toggle_night_mode;
-pub(crate) use username_box::show as show_username_box;
+pub(crate) use chat_settings::chat::toggle_night_mode;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle,
-    Focusable, IntoElement, ParentElement, Pixels, Point, Render, Styled, Subscription, WeakEntity,
-    Window, anchored, deferred, div, prelude::*, px,
+    Focusable, IntoElement, ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
+    anchored, deferred, div, prelude::*, px,
 };
-use i18n::{Key, key};
+use i18n::key;
 use style::info::{
     INFO_DESIRED_WIDTH, INFO_LAYER_TOP_BAR, INFO_LAYER_TOP_BAR_CLOSE, INFO_LAYER_TOP_BAR_MENU,
     INFO_LAYER_TOP_BAR_SEARCH,
@@ -67,7 +37,13 @@ use style::settings::{
 use style::widgets::POPUP_MENU_WITH_ICONS;
 use ui::{IconButton, InputEvent, InputField, MenuTone, PopupMenu, SettingsButton, color, font};
 
+use self::application::{advanced, calls, notifications, storage};
+use self::chat_settings::{chat, folders};
+use self::identity::information;
+use self::navigation::{Env, PageId};
+use self::privacy_access::{blocked, global_ttl, privacy, sessions, websites};
 use self::search::{Entry, Indexed, Target};
+use self::subscriptions::{business, premium, stars};
 use crate::boxes::Callback;
 use crate::lang::tr;
 use crate::layers::{CloseLayer, Stacking};
@@ -76,89 +52,6 @@ use crate::px_of;
 
 /// How far a menu keeps from the window's edges.
 const MENU_EDGE: f32 = 4.0;
-
-/// The pages of Settings (`Settings::Type`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum PageId {
-    Main,
-    Information,
-    Notifications,
-    Privacy,
-    Blocked,
-    Sessions,
-    Websites,
-    GlobalTtl,
-    Chat,
-    Folders,
-    Advanced,
-    Storage,
-    Calls,
-    Premium,
-    Credits,
-    Business,
-    Oxigram,
-}
-
-impl PageId {
-    fn title(self) -> Key {
-        match self {
-            Self::Main => key::lng_menu_settings,
-            Self::Information => key::lng_settings_section_info,
-            Self::Notifications => key::lng_settings_section_notify,
-            Self::Privacy => key::lng_settings_section_privacy,
-            Self::Blocked => key::lng_settings_blocked_users,
-            Self::Sessions => key::lng_settings_sessions_title,
-            Self::Websites => key::lng_settings_connected_title,
-            Self::GlobalTtl => key::lng_settings_ttl_title,
-            Self::Chat => key::lng_settings_section_chat_settings,
-            Self::Folders => key::lng_filters_title,
-            Self::Advanced => key::lng_settings_advanced,
-            Self::Storage => key::lng_local_storage_title,
-            Self::Calls => key::lng_settings_section_devices,
-            Self::Premium | Self::Business => key::lng_premium_summary_title,
-            Self::Credits => key::lng_credits_summary_title,
-            Self::Oxigram => key::oxigram_settings_title,
-        }
-    }
-
-    fn parent(self) -> Option<Self> {
-        match self {
-            Self::Main => None,
-            Self::Blocked | Self::Sessions | Self::Websites | Self::GlobalTtl => {
-                Some(Self::Privacy)
-            }
-            Self::Storage => Some(Self::Advanced),
-            _ => Some(Self::Main),
-        }
-    }
-
-    /// How many pages lie above it (`CalculateDepth`).
-    fn depth(self) -> usize {
-        self.parent().map_or(0, |parent| parent.depth() + 1)
-    }
-
-    /// Every page's search entries.
-    fn entries() -> impl Iterator<Item = &'static Entry> {
-        main_page::entries().chain(notifications::entries())
-    }
-}
-
-/// What every page works with.
-#[derive(Clone)]
-pub(crate) struct Env {
-    pub targets: Targets,
-    pub layer: WeakEntity<SettingsLayer>,
-    pub on_logout: Callback,
-}
-
-impl Env {
-    /// Opens `page` over the current one.
-    pub(crate) fn open(&self, page: PageId, window: &mut Window, cx: &mut App) {
-        let _ = self
-            .layer
-            .update(cx, |layer, cx| layer.push(page, window, cx));
-    }
-}
 
 struct Page {
     id: PageId,
@@ -196,12 +89,11 @@ impl std::fmt::Debug for SettingsLayer {
 /// Opens Settings over the window (`showSettings`).
 pub(crate) fn show(targets: Targets, on_logout: Callback, window: &mut Window, cx: &mut App) {
     let layers = targets.layers.clone();
-    let layer = cx.new(|cx| {
-        let env = Env {
-            targets,
-            layer: cx.weak_entity(),
-            on_logout,
-        };
+    let layer = cx.new(|cx: &mut Context<SettingsLayer>| {
+        let layer = cx.weak_entity();
+        let env = Env::new(targets, on_logout, move |page, window, cx| {
+            let _ = layer.update(cx, |layer, cx| layer.push(page, window, cx));
+        });
         let mut layer = SettingsLayer {
             env,
             stack: Vec::new(),
@@ -270,8 +162,7 @@ impl SettingsLayer {
 
     fn close(&self, window: &mut Window, cx: &mut App) {
         self.env
-            .targets
-            .layers
+            .layers()
             .update(cx, |layers, cx| layers.close_all(window, cx));
     }
 
@@ -295,7 +186,8 @@ impl SettingsLayer {
             }
         });
         crate::focus(&field, window, cx);
-        let index = PageId::entries()
+        let index = main_page::entries()
+            .chain(notifications::entries())
             .map(|entry| Indexed::new(*entry, tr(cx, entry.title).to_string()))
             .collect();
         self.searching = Some(Searching {

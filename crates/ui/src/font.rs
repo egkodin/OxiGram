@@ -10,7 +10,7 @@ const DESCENT: f32 = 600.0 / 2048.0;
 
 /// The gpui font for a style font. tdesktop draws `bold` as semibold.
 #[must_use]
-pub fn font(font: style::Font) -> gpui::Font {
+pub fn font(font: style::typography::Font) -> gpui::Font {
     let family = if font.family.is_empty() {
         FONT_FAMILY
     } else {
@@ -18,12 +18,12 @@ pub fn font(font: style::Font) -> gpui::Font {
     };
     gpui::Font {
         family: family.into(),
-        weight: if font.flags.contains(style::FontFlags::BOLD) {
+        weight: if font.semibold {
             FontWeight::SEMIBOLD
         } else {
             FontWeight::NORMAL
         },
-        style: if font.flags.contains(style::FontFlags::ITALIC) {
+        style: if font.italic {
             FontStyle::Italic
         } else {
             FontStyle::Normal
@@ -35,7 +35,7 @@ pub fn font(font: style::Font) -> gpui::Font {
 /// The line height tdesktop uses for `font` (`font->height`): Qt's rounded
 /// ascent plus descent.
 #[must_use]
-pub fn font_height(font: style::Font) -> Pixels {
+pub fn font_height(font: style::typography::Font) -> Pixels {
     #[expect(clippy::cast_precision_loss, reason = "font sizes are small")]
     let size = font.size.0 as f32;
     px((size * (ASCENT + DESCENT)).round())
@@ -43,7 +43,7 @@ pub fn font_height(font: style::Font) -> Pixels {
 
 /// A text style drawing `font` in `color`, one `font_height` per line.
 #[must_use]
-pub fn text_style(font: style::Font, color: Hsla) -> TextStyle {
+pub fn text_style(font: style::typography::Font, color: Hsla) -> TextStyle {
     let gpui_font = self::font(font);
     #[expect(clippy::cast_precision_loss, reason = "font sizes are small")]
     let size = font.size.0 as f32;
@@ -67,12 +67,12 @@ mod tests {
     #[test]
     fn heights_match_qt() {
         // st::normalFont (13px) is 18px high in tdesktop; introTitle (17px) 23px.
+        assert_eq!(font_height(style::basic::NORMAL_FONT), px(18.0));
         assert_eq!(
-            font_height(style::Font::new(13, style::FontFlags::NONE, "")),
-            px(18.0)
-        );
-        assert_eq!(
-            font_height(style::Font::new(17, style::FontFlags::BOLD, "")),
+            font_height(style::typography::Font {
+                size: style::geometry::Px(17),
+                ..style::basic::SEMIBOLD_FONT
+            }),
             px(23.0)
         );
     }

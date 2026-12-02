@@ -1,5 +1,108 @@
 # Progress
 
+## Architecture audit (2026-11-30 to 2026-12-02)
+
+`deslop-please` 0.2.0 reported 78 findings at `401c835` and zero
+on Apple silicon, Linux x86-64, and Windows x64 after it. All three target
+configurations reported zero allowlisted findings.
+
+| Rule | Before | After |
+| --- | ---: | ---: |
+| `module-cycle` | 16 | 0 |
+| `tangle` | 11 | 0 |
+| `field-leak` | 24 | 0 |
+| `shallow-module` | 1 | 0 |
+| `wide-directory` | 7 | 0 |
+| `long-file` | 19 | 0 |
+| **Total** | **78** | **0** |
+
+### Before
+
+Controllers and widgets called each other directly. The history renderer,
+editor, menus and picker could all reach across feature boundaries.
+Playback and animation peers could modify each other's state. Account
+updates and their application shared implementation details.
+
+```mermaid
+flowchart LR
+    History["History and message rows"] <--> Editor["Editor and media picker"]
+    History <--> Menus["Message menus and reactions"]
+    Editor <--> Menus
+    Scheduled["Scheduled messages"] <--> History
+    State["Account state"] <--> Events["TDLib update conversion"]
+    Audio["Voice, music and streaming"] <--> Devices["Audio output"]
+    Animation["Animation scheduler"] --> Internals["Frame and cache fields"]
+```
+
+### After
+
+Arrows show dependencies. Dashed arrows show actions reported to the
+controller through callbacks or typed events.
+
+```mermaid
+flowchart LR
+    View["History controller"] --> Navigation["Navigation and search"]
+    View --> Editor["Editor and drafts"]
+    View --> Picker["Picker and tab state"]
+    View --> Rows["Message rows"]
+    View --> Menus["Message actions"]
+    Rows --> Media["Attachment geometry, files and playback"]
+    Picker --> Media
+    Menus --> Editor
+    Editor --> Navigation
+    Navigation -.->|Swipe reply| View
+    Rows -.->|Click and link actions| View
+    State["Account state"] --> Events["Typed TDLib events"]
+    State --> Timeline["Timeline and scheduled list"]
+    View --> Directory["Read-only chat directory"]
+    Directory --> Chats["Conversation index"]
+    State --> Chats
+    Audio["Voice and streaming"] --> Output["Audio output and device policy"]
+    Scheduler["Animation scheduler"] --> Player["Playback owns its frames and cache"]
+```
+
+- History coordinates section changes, permissions and overlays. Search
+  owns its selected tag, the editor owns submission and draft state, and
+  the emoji grid owns its virtual rows and scrolling. GIF state owns
+  preview preparation. Menus assemble the available actions from
+  permissions, selection and attachments. File saving works through the
+  same attachment operations from the menu and the media viewer.
+- Account state applies typed events to domain collections. The chat
+  directory exposes lookups without giving screens access to the mutable
+  index. Playback owns its resources and reaction motion owns flight
+  matching, cancellation and expiry. Settings and sign-in views receive
+  navigation and UI actions from their host.
+- The English fallback uses a UTF-8 catalog and a byte index. Cargo
+  generates typed keys from the catalog. The two data files total
+  606,983 bytes, down from 1,374,484 bytes of generated Rust source.
+  Offline comparisons matched 8,233 keys and 49,398 text and plural
+  lookups.
+- The style generator preserves inheritance and emits shared definitions
+  below the components that use them. Offline comparisons matched
+  4,999 typed style values and all 586 color roles in each of four
+  themes, including alpha. The icon generator kept 868 named icons and
+  all 2,302 asset paths.
+
+### Verification
+
+- `deslop-please --target <triple> --json` returned zero findings for
+  `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, and
+  `x86_64-pc-windows-msvc`.
+- On Apple silicon, `cargo test --locked --workspace --all-features`
+  passed 463 tests with four opt-in performance probes ignored.
+  The media tests passed with FFmpeg rebuilt by the release script in a
+  temporary directory, including GIF loops and VP9 alpha. Strict Clippy
+  with all features and targets, formatting, `git diff --check`, and
+  the pinned TDLib schema check passed. Blaze could not load its pinned
+  toolchain manifest, so these checks used Cargo.
+- `cargo audit` reported seven allowed maintenance warnings.
+  `cargo deny check` passed bans, licenses and sources, and failed on
+  Chrono's existing maintenance advisory, RUSTSEC-2026-0543.
+- Linux and Windows results cover static analysis. Native tests on those
+  platforms, the GUI and a signed-in run remain unverified. The checkout
+  target occupied 132 MB. Combined build artifacts briefly reached
+  5.03 GB during diagnosis. The temporary builds were removed.
+
 ## Standalone release executables (2026-11-24)
 
 - The release workflow builds and uploads one executable for Linux x86-64,

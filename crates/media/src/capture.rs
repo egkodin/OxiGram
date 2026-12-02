@@ -260,11 +260,9 @@ fn encode(
             }
             resampled.clear();
             resampler.push(&chunk, &mut resampled);
-            writer.push(&resampled)?;
+            let level = writer.push(&resampled)?;
             shared.samples.store(writer.received(), Ordering::Relaxed);
-            shared
-                .level
-                .fetch_max(u32::from(writer.take_level()), Ordering::Relaxed);
+            shared.level.fetch_max(u32::from(level), Ordering::Relaxed);
         }
         if shared.is_cancelled.load(Ordering::Relaxed) {
             return Ok(None);

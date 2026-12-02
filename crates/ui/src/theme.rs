@@ -1,5 +1,5 @@
 use gpui::{App, Global, Hsla, Rgba};
-use style::{Color, ColorRef, Palette};
+use style::color::{Color, ColorRef, Palette};
 
 /// The palette every widget draws with. Themes replace it as a whole.
 #[derive(Debug, Clone, Default)]

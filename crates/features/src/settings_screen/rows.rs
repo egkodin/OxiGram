@@ -3,12 +3,12 @@
 
 use gpui::{AnyElement, App, IntoElement as _, ParentElement as _, SharedString, Styled as _, div};
 use style::basic::DEFAULT_VERTICAL_LIST_SKIP;
+use style::color::{ColorId, ColorRef};
 use style::layers::{DEFAULT_SUBSECTION_TITLE, DEFAULT_SUBSECTION_TITLE_PADDING};
 use style::settings::{SETTINGS_BUTTON, SETTINGS_BUTTON_NO_ICON};
 use style::widgets::{
     BOX_DIVIDER_HEIGHT, DEFAULT_BOX_DIVIDER_LABEL_PADDING, DEFAULT_DIVIDER_LABEL,
 };
-use style::{ColorId, ColorRef};
 use ui::{SettingsButton, color, font, font_height};
 
 use crate::px_of;
@@ -18,7 +18,7 @@ pub(super) fn skip() -> AnyElement {
     skip_by(DEFAULT_VERTICAL_LIST_SKIP)
 }
 
-pub(super) fn skip_by(height: style::Px) -> AnyElement {
+pub(super) fn skip_by(height: style::geometry::Px) -> AnyElement {
     div().flex_none().h(px_of(height)).into_any_element()
 }
 
@@ -89,7 +89,7 @@ pub(super) fn text(
 pub(super) fn button(
     id: &'static str,
     text: impl Into<SharedString>,
-    icon: style::Icon,
+    icon: style::icons::Icon,
 ) -> SettingsButton {
     SettingsButton::new(id, &SETTINGS_BUTTON, text).icon(icon)
 }

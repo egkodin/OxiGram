@@ -87,6 +87,13 @@ pub(crate) struct Field {
     status: Status,
 }
 
+/// A declared style used as the base for a struct's values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StyleReference {
+    pub(crate) module: String,
+    pub(crate) variable: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     Int(i32),
@@ -101,7 +108,11 @@ pub(crate) enum Value {
     Margins([i32; 4]),
     Font(Font),
     Icon(Vec<MonoIcon>),
-    Struct { ty: String, fields: Vec<Field> },
+    Struct {
+        ty: String,
+        fields: Vec<Field>,
+        base: Option<StyleReference>,
+    },
 }
 
 impl Value {
@@ -152,9 +163,9 @@ pub(crate) struct Module {
 }
 
 impl Module {
-    fn find_variable(&self, name: &str) -> Option<&Value> {
+    fn find_variable(&self, name: &str) -> Option<(&Self, &Value)> {
         if let Some(&index) = self.variable_index.get(name) {
-            return Some(&self.variables[index].value);
+            return Some((self, &self.variables[index].value));
         }
         self.includes
             .iter()
@@ -766,6 +777,7 @@ impl<'a> Parser<'a> {
         Some(Value::Struct {
             ty: name.to_owned(),
             fields,
+            base: None,
         })
     }
 
@@ -791,6 +803,7 @@ impl<'a> Parser<'a> {
             Type::Struct(name) => self.default_struct(name).unwrap_or_else(|| Value::Struct {
                 ty: name.clone(),
                 fields: Vec::new(),
+                base: None,
             }),
         }
     }
@@ -798,7 +811,7 @@ impl<'a> Parser<'a> {
     /// Copies the parent's fields that it set explicitly, or that the child has
     /// not set at all (`applyStructParent`).
     fn apply_parent(&self, value: &mut Value, parent_name: &str) -> anyhow::Result<()> {
-        let parent = self
+        let (owner, parent) = self
             .module
             .find_variable(parent_name)
             .ok_or_else(|| anyhow!("parent {parent_name} not found"))?;
@@ -806,8 +819,9 @@ impl<'a> Parser<'a> {
             Value::Struct {
                 ty: parent_ty,
                 fields: parent_fields,
+                ..
             },
-            Value::Struct { ty, fields },
+            Value::Struct { ty, fields, base },
         ) = (parent, value)
         else {
             bail!("parent {parent_name} is not a struct");
@@ -822,6 +836,12 @@ impl<'a> Parser<'a> {
                 target.status = Status::Inherited;
             }
         }
+        if base.is_none() {
+            *base = Some(StyleReference {
+                module: owner.name.clone(),
+                variable: parent_name.to_owned(),
+            });
+        }
         Ok(())
     }
 
@@ -832,11 +852,15 @@ impl<'a> Parser<'a> {
             return Ok(None);
         };
         let name = name.clone();
-        let Some(mut value) = self.module.find_variable(&name).cloned() else {
+        let Some((owner, value)) = self.module.find_variable(&name) else {
             return Ok(None);
         };
+        let mut value = value.clone();
+        let owner = owner.name.clone();
         self.position += 1;
+        let mut accessed_field = false;
         while self.accept('.') {
+            accessed_field = true;
             let field = self.expect_name()?;
             value = match (&value, field.as_str()) {
                 (Value::Size(w, _), "width") => return Ok(Some(Value::Pixels(*w))),
@@ -862,6 +886,12 @@ impl<'a> Parser<'a> {
                     .ok_or_else(|| anyhow!("{name} has no field {field}"))?,
                 _ => bail!("{name} is not a struct"),
             };
+        }
+        if !accessed_field && let Value::Struct { base, .. } = &mut value {
+            *base = Some(StyleReference {
+                module: owner,
+                variable: name,
+            });
         }
         Ok(Some(value))
     }
@@ -923,7 +953,7 @@ impl<'a> Parser<'a> {
 }
 
 fn assign_field(value: &mut Value, name: &str, field_value: Value) -> anyhow::Result<()> {
-    let Value::Struct { ty, fields } = value else {
+    let Value::Struct { ty, fields, .. } = value else {
         bail!("not a struct");
     };
     let field = fields
@@ -971,7 +1001,7 @@ mod tests {
     }
 
     fn field<'a>(module: &'a Module, variable: &str, field: &str) -> &'a Value {
-        let Some(Value::Struct { fields, .. }) = module.find_variable(variable) else {
+        let Some((_, Value::Struct { fields, .. })) = module.find_variable(variable) else {
             panic!("{variable} is not a struct");
         };
         &fields.iter().find(|f| f.name == field).unwrap().value

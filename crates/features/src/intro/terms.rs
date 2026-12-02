@@ -244,9 +244,9 @@ impl Render for TermsBox {
             let entity = entity.clone();
             let (left, top) = AGE_PADDING;
             let text = tr_plural(cx, key::lng_terms_age, i64::from(self.terms.min_age), &[]);
-            let error = self
-                .is_age_error
-                .then_some(style::ColorRef::Palette(style::ColorId::BoxTextFgError));
+            let error = self.is_age_error.then_some(style::color::ColorRef::Palette(
+                style::color::ColorId::BoxTextFgError,
+            ));
             div().pl(px(left)).pt(px(top)).child(
                 Checkbox::new(
                     "terms-age",

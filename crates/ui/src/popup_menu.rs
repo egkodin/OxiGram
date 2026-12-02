@@ -8,12 +8,12 @@ use gpui::{
     KeyBinding, ParentElement, Render, SharedString, Styled, Window, actions, div,
     hsla as gpui_hsla, point, prelude::*, px,
 };
+use style::color::{ColorId, ColorRef};
 use style::widgets::PopupMenu as PopupStyle;
-use style::{ColorId, ColorRef};
 
-use crate::button::px_of;
+use crate::controls::px_of;
 use crate::font::{font, font_height};
-use crate::icon::icon;
+use crate::icon;
 use crate::theme::color;
 
 actions!(popup_menu, [CloseMenu]);
@@ -45,7 +45,7 @@ enum IconFill {
 enum Item {
     Action {
         text: SharedString,
-        icon: Option<(style::Icon, IconFill)>,
+        icon: Option<(style::icons::Icon, IconFill)>,
         tone: MenuTone,
         handler: Handler,
     },
@@ -98,7 +98,7 @@ impl PopupMenu {
     pub fn action(
         &mut self,
         text: impl Into<SharedString>,
-        icon: style::Icon,
+        icon: style::icons::Icon,
         tone: MenuTone,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) {
@@ -114,7 +114,7 @@ impl PopupMenu {
     pub fn option(
         &mut self,
         text: impl Into<SharedString>,
-        mark: Option<style::Icon>,
+        mark: Option<style::icons::Icon>,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) {
         self.items.push(Item::Action {

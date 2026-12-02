@@ -26,7 +26,7 @@ pub(super) struct Entry {
     /// The page it is on.
     pub page: PageId,
     pub target: Target,
-    pub icon: Option<style::Icon>,
+    pub icon: Option<style::icons::Icon>,
 }
 
 /// An entry with its translated title, ready to match.

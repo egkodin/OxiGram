@@ -51,8 +51,6 @@ pub(crate) struct VoiceWriter<W: Write> {
     peaks: Vec<u8>,
     peak: u16,
     peak_count: usize,
-    /// The loudest sample since `take_level`, as a 16-bit magnitude.
-    level: u16,
 }
 
 impl<W: Write> std::fmt::Debug for VoiceWriter<W> {
@@ -110,7 +108,6 @@ impl<W: Write> VoiceWriter<W> {
             peaks: Vec::new(),
             peak: 0,
             peak_count: 0,
-            level: 0,
         })
     }
 
@@ -118,19 +115,18 @@ impl<W: Write> VoiceWriter<W> {
         self.received
     }
 
-    pub(crate) fn take_level(&mut self) -> u16 {
-        std::mem::take(&mut self.level)
-    }
-
-    pub(crate) fn push(&mut self, samples: &[f32]) -> Result<(), EncodeError> {
+    /// Encodes the chunk and returns its peak after applying the fade-in.
+    pub(crate) fn push(&mut self, samples: &[f32]) -> Result<u16, EncodeError> {
+        let mut level = 0;
         for &sample in samples {
             let faded = sample * fade_in(self.received);
-            self.level = self.level.max(magnitude(faded));
+            level = level.max(magnitude(faded));
             self.pending.push(faded);
             self.received += 1;
         }
         let ready = self.pending.len().saturating_sub(FADE) / FRAME * FRAME;
-        self.encode_frames(ready, PacketWriteEndInfo::NormalPacket)
+        self.encode_frames(ready, PacketWriteEndInfo::NormalPacket)?;
+        Ok(level)
     }
 
     /// Ends the stream; `None` when it is shorter than a second.

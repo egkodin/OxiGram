@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::Window;
-use style::Color;
+use style::color::Color;
 
 /// lib_ui's easing curves (`ui/effects/animation_value.h`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

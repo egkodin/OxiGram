@@ -6,63 +6,39 @@
 //! Responses to requests only report success or an error; every state change
 //! arrives as an event.
 
-pub mod account;
-pub mod action_bar;
-pub mod archive_settings;
-pub mod auth;
-pub mod business;
-pub mod chat;
-pub mod chat_actions;
-pub mod chat_folders;
-pub mod chats;
-pub mod checklist;
-pub mod create;
-pub mod downloads;
+mod commerce;
+mod content;
+mod conversations;
 mod event;
-pub mod file;
-pub mod history;
+mod identity;
 mod ids;
-pub mod language;
-pub mod location;
-pub mod message;
-pub mod message_actions;
-pub mod notifications;
-pub mod phone;
-pub mod poll;
-pub mod premium;
-pub mod privacy;
-pub mod profile;
-pub mod proxies;
-pub mod reaction;
-pub mod rights;
-pub mod saved_gifs;
-pub mod saved_tags;
-pub mod scheduled;
-pub mod search;
+mod preferences;
 mod secret;
-pub mod send;
-pub mod send_files;
 mod session;
-pub mod sessions;
-pub mod sponsored;
-pub mod stars;
 mod state;
-pub mod sticker;
-pub mod sticker_set;
-pub mod storage;
-pub mod text;
-pub mod text_links;
-pub mod thread;
-pub mod user;
-pub mod websites;
+mod timeline;
+mod transfers;
 
+pub use chat_actions::ListLoad;
+pub use commerce::{business, premium, stars};
+pub use content::{checklist, location, message, poll, reaction, sticker, text, text_links};
+pub use conversations::{
+    action_bar, archive_settings, chat, chat_actions, chat_folders, chats, create, notifications,
+    rights, user,
+};
+pub use event::{ConnectionState, UnreadMessages};
 pub use event::{Event, events};
+pub use identity::{account, auth, phone, sessions};
 pub use ids::{
     BasicGroupId, ChatId, CustomEmojiId, FileId, FolderId, MessageId, SavedTopicId, StickerSetId,
     SupergroupId, UserId,
 };
+pub use preferences::{language, privacy, proxies, websites};
 pub use secret::Secret;
-pub use session::{
-    ClientId, Environment, ListLoad, Parameters, Presence, RequestError, Session, Views,
+pub use session::{ClientId, Environment, Parameters, Presence, RequestError, Session, Views};
+pub use state::State;
+pub use timeline::{
+    history, message_actions, profile, saved_gifs, saved_tags, scheduled, search, send, send_files,
+    sponsored, sticker_set, thread,
 };
-pub use state::{ConnectionState, State, UnreadMessages};
+pub use transfers::{downloads, file, storage};

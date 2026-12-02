@@ -11,7 +11,7 @@ use style::layers::{
     Box as BoxStyle,
 };
 
-use crate::button::RoundButton;
+use crate::RoundButton;
 use crate::label::{FlatLabel, Markup};
 use crate::theme::{color, hsla};
 
@@ -135,7 +135,7 @@ impl RenderOnce for BoxFrame {
             .bg(color(cx, st.bg))
             // shortcut: one blurred shadow for boxRoundShadow's images; draw those if the edge differs.
             .shadow(vec![BoxShadow {
-                color: hsla(style::Color::rgba(0, 0, 0, 0x30)),
+                color: hsla(style::color::Color::rgba(0, 0, 0, 0x30)),
                 offset: point(px(0.0), px(1.0)),
                 blur_radius: px(8.0),
                 spread_radius: px(0.0),

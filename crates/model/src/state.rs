@@ -1,11 +1,9 @@
 use std::collections::HashMap;
 
-use td_api::enums::ConnectionState as TdConnectionState;
-
 use crate::auth::{self, Terms, TermsId};
-use crate::chats::Chats;
+use crate::chats::{ChatDirectory, Chats};
 use crate::downloads::Downloads;
-use crate::event::Event;
+use crate::event::{ConnectionState, Event, UnreadMessages};
 use crate::history::{History, Page};
 use crate::ids::{ChatId, UserId};
 use crate::message::Message;
@@ -21,7 +19,7 @@ pub struct State {
     /// The language pack TDLib suggests for the system language; empty when
     /// there is none.
     pub suggested_language: String,
-    pub chats: Chats,
+    chats: Chats,
     /// The signed-in user, once TDLib told.
     pub me: Option<UserId>,
     /// The download list's progress, for the bar under the chat list.
@@ -30,25 +28,6 @@ pub struct State {
     pub unread_messages: UnreadMessages,
     /// The messages of open chats; others get none, so memory stays flat.
     histories: HashMap<Key, History>,
-}
-
-/// Unread messages in a list and those of them in unmuted chats.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct UnreadMessages {
-    pub count: i32,
-    pub unmuted: i32,
-}
-
-/// How TDLib's connection to Telegram stands.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ConnectionState {
-    WaitingForNetwork,
-    ConnectingToProxy,
-    #[default]
-    Connecting,
-    /// Connected and fetching what changed while offline.
-    Updating,
-    Ready,
 }
 
 impl State {
@@ -94,6 +73,16 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Chat queries see the same updates as the account's history.
+    pub fn chats(&self) -> ChatDirectory<'_> {
+        self.chats.directory()
+    }
+
+    /// The signed-in user once both their ID and profile have arrived.
+    pub fn current_user(&self) -> Option<&crate::user::User> {
+        self.me.and_then(|id| self.chats().user(id))
     }
 
     #[must_use]
@@ -162,18 +151,6 @@ impl State {
             .is_some_and(|(pending, _)| pending == id)
         {
             self.terms_update = None;
-        }
-    }
-}
-
-impl From<TdConnectionState> for ConnectionState {
-    fn from(state: TdConnectionState) -> Self {
-        match state {
-            TdConnectionState::WaitingForNetwork(_) => Self::WaitingForNetwork,
-            TdConnectionState::ConnectingToProxy(_) => Self::ConnectingToProxy,
-            TdConnectionState::Connecting(_) => Self::Connecting,
-            TdConnectionState::Updating(_) => Self::Updating,
-            TdConnectionState::Ready(_) => Self::Ready,
         }
     }
 }

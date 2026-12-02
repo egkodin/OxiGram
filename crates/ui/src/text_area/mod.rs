@@ -3,9 +3,9 @@
 //! typing starts, and Enter or Ctrl+Enter to submit. IME composition goes
 //! through gpui's input handler.
 
-mod element;
 mod keys;
 mod layout;
+mod paint;
 
 pub(crate) use self::keys::bind_keys;
 
@@ -13,18 +13,21 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, ElementId, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, SharedString, Task, UTF16Selection, Window, div, point, prelude::*, px,
+    App, AvailableSpace, Bounds, ContentMask, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PaintQuad, Pixels, Point, ScrollEvent, ShapedLine, SharedString, Style, Task, TextAlign,
+    UTF16Selection, Window, div, fill, point, prelude::*, px, relative, size,
 };
+use style::color::ColorId;
 use style::widgets::InputField as InputStyle;
 
-use self::element::AreaElement;
 use self::layout::{Layout, Metrics};
 use crate::anim::{Easing, Simple};
-use crate::font::font_height;
-use crate::input::{BLINK_INTERVAL, px_of};
+use crate::font::{font, font_height};
+use crate::input::{BLINK_INTERVAL, plain_run, px_of, text_runs};
 use crate::text_buffer::TextBuffer;
+use crate::theme::{Theme, hsla};
 
 /// Which Enter submits (`Ui::InputSubmitSettings`); the other one, and
 /// Shift+Enter, start a new line. Ctrl+Shift+Enter always submits.
@@ -33,6 +36,22 @@ pub enum SubmitKey {
     #[default]
     Enter,
     CtrlEnter,
+}
+
+/// A keyboard binding chosen at open time or read when Enter is pressed.
+#[derive(Debug, Clone, Copy)]
+pub enum SubmitPolicy {
+    Fixed(SubmitKey),
+    Current(fn(&App) -> SubmitKey),
+}
+
+impl SubmitPolicy {
+    fn key(self, cx: &App) -> SubmitKey {
+        match self {
+            Self::Fixed(key) => key,
+            Self::Current(read) => read(cx),
+        }
+    }
 }
 
 /// The Enter presses that differ (`InputField::ShouldSubmit`).
@@ -72,7 +91,7 @@ pub struct TextArea {
     placeholder: SharedString,
     buffer: TextBuffer,
     tags: Vec<(Range<usize>, i64)>,
-    submit: SubmitKey,
+    submit: SubmitPolicy,
     focused: bool,
     is_selecting: bool,
     /// The x a run of Up and Down presses keeps to.
@@ -113,6 +132,7 @@ impl TextArea {
     pub fn new(
         style: &'static InputStyle,
         placeholder: impl Into<SharedString>,
+        submit: SubmitPolicy,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -138,7 +158,7 @@ impl TextArea {
             placeholder: placeholder.into(),
             buffer: TextBuffer::default(),
             tags: Vec::new(),
-            submit: SubmitKey::default(),
+            submit,
             focused: false,
             is_selecting: false,
             goal_x: None,
@@ -167,10 +187,6 @@ impl TextArea {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.buffer.text
-    }
-
-    pub fn set_submit_key(&mut self, key: SubmitKey) {
-        self.submit = key;
     }
 
     pub fn set_placeholder(
@@ -383,7 +399,7 @@ impl TextArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if submits(self.submit, press) {
+        if submits(self.submit.key(cx), press) {
             cx.emit(TextAreaEvent::Submitted);
         } else {
             self.replace_text_in_range(None, "\n", window, cx);
@@ -428,6 +444,20 @@ impl TextArea {
 
     /// Scrolls the text once it outgrows the field; otherwise the wheel
     /// goes on to what is under the field.
+    /// Keeps the cursor's row visible after edits, then clamps to the text.
+    fn revealed_scroll(&self, layout: &Layout, height: Pixels, cursor_y: Pixels) -> Pixels {
+        let mut top = self.scroll_top;
+        if self.reveal_cursor {
+            let visible = height - self.metrics.margin * 2.0;
+            if cursor_y < top {
+                top = cursor_y;
+            } else if cursor_y + layout.line_height > top + visible {
+                top = cursor_y + layout.line_height - visible;
+            }
+        }
+        top.clamp(px(0.0), self.metrics.max_scroll(layout.rows(), height))
+    }
+
     fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(painted) = &self.painted else {
             return;
@@ -618,6 +648,187 @@ impl Render for TextArea {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll(cx.listener(Self::on_scroll))
             .child(AreaElement { area: cx.entity() })
+    }
+}
+
+struct AreaElement {
+    area: Entity<TextArea>,
+}
+
+impl IntoElement for AreaElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+struct Prepaint {
+    layout: Rc<Layout>,
+    origin: Point<Pixels>,
+    quads: Vec<PaintQuad>,
+    placeholder: Option<(ShapedLine, Point<Pixels>, Pixels)>,
+    cursor: Option<PaintQuad>,
+}
+
+impl Element for AreaElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Prepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let area = self.area.read(cx);
+        let metrics = area.metrics;
+        let text = area.buffer.text.clone();
+        let run = plain_run(text.len(), &font(area.style.style.font), gpui::black());
+        let mut style = Style::default();
+        style.size.width = relative(1.0).into();
+        let layout = window.request_measured_layout(style, move |known, available, window, _| {
+            let width = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(width) => width,
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => px(0.0),
+            });
+            let layout = Layout::shape(&text, std::slice::from_ref(&run), metrics, width, window);
+            size(width, metrics.height(layout.rows()))
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Prepaint {
+        let area = self.area.read(cx);
+        let st = area.style;
+        let palette = &cx.global::<Theme>().palette;
+        let fg = hsla(st.text_fg.resolve(palette));
+        let runs = text_runs(
+            &area.buffer.text,
+            &font(st.style.font),
+            fg,
+            hsla(palette.get(ColorId::HistoryTextInFgSelected)),
+            &area.buffer.selected,
+            area.buffer.marked.as_ref(),
+        );
+        let layout = Rc::new(Layout::shape(
+            &area.buffer.text,
+            &runs,
+            area.metrics,
+            bounds.size.width,
+            window,
+        ));
+        let cursor_at = layout.position(area.buffer.cursor());
+        let scroll_top = area.revealed_scroll(&layout, bounds.size.height, cursor_at.y);
+        let origin = point(
+            bounds.left() + area.metrics.margin,
+            bounds.top() + area.metrics.margin - scroll_top,
+        );
+        let mut quads = vec![fill(bounds, hsla(st.text_bg.resolve(palette)))];
+        quads.extend(paint::selection_quads(
+            &area.buffer.selected,
+            &layout,
+            origin,
+            hsla(palette.get(ColorId::MsgInBgSelected)),
+        ));
+        let cursor = (area.focus.is_focused(window)
+            && area.cursor_visible
+            && area.buffer.selected.is_empty())
+        .then(|| {
+            fill(
+                Bounds::new(origin + cursor_at, size(px(1.0), layout.line_height)),
+                fg,
+            )
+        });
+        let placeholder = paint::placeholder_line(
+            paint::Placeholder {
+                text: &area.placeholder,
+                margin: area.metrics.margin,
+                hidden: area
+                    .placeholder_animation
+                    .value_in(window, if area.placeholder_hidden { 1.0 } else { 0.0 }),
+                focused: area
+                    .focused_animation
+                    .value_in(window, if area.focused { 1.0 } else { 0.0 }),
+            },
+            st,
+            bounds,
+            palette,
+            window,
+        );
+        self.area.update(cx, |area, _| {
+            area.scroll_top = scroll_top;
+            area.reveal_cursor = false;
+        });
+        Prepaint {
+            layout,
+            origin,
+            quads,
+            placeholder,
+            cursor,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        prepaint: &mut Prepaint,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.area.read(cx).focus.clone();
+        window.handle_input(
+            &focus,
+            ElementInputHandler::new(bounds, self.area.clone()),
+            cx,
+        );
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for quad in prepaint.quads.drain(..) {
+                window.paint_quad(quad);
+            }
+            if let Some((placeholder, origin, line_height)) = prepaint.placeholder.take()
+                && let Err(error) =
+                    placeholder.paint(origin, line_height, TextAlign::Left, None, window, cx)
+            {
+                tracing::warn!(%error, "cannot paint a placeholder");
+            }
+            let line_height = prepaint.layout.line_height;
+            for (line, top) in prepaint.layout.lines() {
+                let origin = point(prepaint.origin.x, prepaint.origin.y + top);
+                if let Err(error) =
+                    line.paint(origin, line_height, TextAlign::Left, None, window, cx)
+                {
+                    tracing::warn!(%error, "cannot paint a field's text");
+                }
+            }
+            if let Some(cursor) = prepaint.cursor.take() {
+                window.paint_quad(cursor);
+            }
+        });
+        let layout = prepaint.layout.clone();
+        self.area.update(cx, |area, _| {
+            area.painted = Some(Painted { layout, bounds });
+        });
     }
 }
 

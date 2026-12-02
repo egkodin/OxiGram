@@ -2,6 +2,7 @@
 //! `tools/lang-gen`, with oxigram's replacements from `oxigram.strings`); a language
 //! pack from TDLib (`localization_target` "tdesktop") overrides them by key.
 
+mod catalog;
 mod english;
 mod plural_rules;
 
@@ -16,16 +17,14 @@ impl Key {
     /// suffix.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        english::NAMES
-            .binary_search(&name)
-            .ok()
+        english::find(name)
             .and_then(|index| u16::try_from(index).ok())
             .map(Self)
     }
 
     #[must_use]
     pub fn name(self) -> &'static str {
-        english::NAMES[self.index()]
+        catalog::name(&catalog::ENTRIES[self.index()])
     }
 
     fn index(self) -> usize {
@@ -93,7 +92,7 @@ impl Strings {
         K: AsRef<str>,
         S: Into<Box<str>>,
     {
-        let mut pack = vec![None; english::NAMES.len()];
+        let mut pack = vec![None; catalog::ENTRIES.len()];
         for (name, value) in values {
             if let Some(key) = Key::from_name(name.as_ref()) {
                 pack[key.index()] = Some(match value {
@@ -132,7 +131,7 @@ impl Strings {
     fn pick(&self, key: Key, form: impl FnOnce(plural_rules::Rule) -> PluralForm) -> &str {
         match self.pack.get(key.index()).and_then(Option::as_ref) {
             Some(value) => value.get(form(self.rule)),
-            None => english::ENGLISH[key.index()].get(form(plural_rules::DEFAULT)),
+            None => english::value(key.index(), form(plural_rules::DEFAULT)),
         }
     }
 }
@@ -179,6 +178,21 @@ mod tests {
         assert_eq!(Key::from_name("lng_intro_next"), Some(key::lng_intro_next));
         assert_eq!(key::lng_intro_next.name(), "lng_intro_next");
         assert_eq!(Key::from_name("lng_missing_key"), None);
+    }
+
+    #[test]
+    fn catalog_keys_and_string_offsets_cover_the_whole_dictionary() {
+        let strings = Strings::english();
+        let mut previous = "";
+        for (index, row) in catalog::ENTRIES.iter().enumerate() {
+            let name = catalog::name(row);
+            assert!(previous < name, "keys are sorted and unique: {name}");
+            let key = Key::from_name(name).expect("catalog key is discoverable");
+            assert_eq!(key.index(), index);
+            assert_eq!(key.name(), name);
+            let _ = (strings.plural(key, 1), strings.text(key));
+            previous = name;
+        }
     }
 
     #[test]

@@ -6,16 +6,20 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, ElementId, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ShapedLine, SharedString, Task, UTF16Selection, Window, actions, div, point, prelude::*, px,
+    App, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine,
+    SharedString, Style, Task, UTF16Selection, Window, actions, div, fill, point, prelude::*, px,
+    relative, size,
 };
-use style::Align;
+use style::color::ColorId;
+use style::geometry::Align;
 use style::widgets::InputField as InputStyle;
 
 use crate::anim::{Easing, Simple};
-use crate::font::font_height;
+use crate::font::{font, font_height};
 use crate::text_buffer::TextBuffer;
+use crate::theme::{Theme, hsla};
 
 actions!(
     input_field,
@@ -65,14 +69,12 @@ macro_rules! secondary {
     };
 }
 
-mod element;
+mod paint;
 #[macro_use]
 mod keys;
 
-use element::FieldElement;
-
-pub(crate) use element::{plain_run, text_runs};
 pub(crate) use keys::bind_keys;
+pub(crate) use paint::{plain_run, text_runs};
 
 /// What the field shows for its text.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -490,7 +492,7 @@ fn floor_char_boundary(text: &str, offset: usize) -> usize {
     offset
 }
 
-pub(crate) fn px_of(value: style::Px) -> Pixels {
+pub(crate) fn px_of(value: style::geometry::Px) -> Pixels {
     #[expect(clippy::cast_precision_loss, reason = "style sizes are small")]
     px(value.0 as f32)
 }
@@ -675,6 +677,274 @@ impl Render for InputField {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .child(FieldElement { input: cx.entity() })
+    }
+}
+
+/// Paints the field: background, border, placeholder, text, selection and
+/// cursor, and registers the input handler.
+struct FieldElement {
+    input: Entity<InputField>,
+}
+
+impl IntoElement for FieldElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+struct Prepaint {
+    quads: Vec<gpui::PaintQuad>,
+    placeholder: Option<(ShapedLine, Point<Pixels>, Pixels)>,
+    line: ShapedLine,
+    hint: Option<ShapedLine>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    cursor: Option<gpui::PaintQuad>,
+    /// The text area between the side margins; text outside it is clipped.
+    text_bounds: Bounds<Pixels>,
+    scroll_x: Pixels,
+}
+
+impl Element for FieldElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Prepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.0).into();
+        style.size.height = relative(1.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Prepaint {
+        let input = self.input.read(cx);
+        let st = input.style;
+        let palette = &cx.global::<Theme>().palette;
+        let text_font = font(st.style.font);
+        let font_size = px_of(st.style.font.size);
+        let display = input.display_text();
+        let selected = input.text_to_display(input.buffer.selected.start)
+            ..input.text_to_display(input.buffer.selected.end);
+        let marked = input
+            .buffer
+            .marked
+            .as_ref()
+            .map(|range| input.text_to_display(range.start)..input.text_to_display(range.end));
+        let runs = text_runs(
+            &display,
+            &text_font,
+            hsla(st.text_fg.resolve(palette)),
+            hsla(palette.get(ColorId::HistoryTextInFgSelected)),
+            &selected,
+            marked.as_ref(),
+        );
+        let line = window
+            .text_system()
+            .shape_line(display.into(), font_size, &runs, None);
+        let hint = input
+            .corrector
+            .as_ref()
+            .and_then(|corrector| corrector.trailing_hint(&input.buffer.text))
+            .map(|hint| {
+                let run = plain_run(
+                    hint.len(),
+                    &text_font,
+                    hsla(st.placeholder_fg.resolve(palette)),
+                );
+                window
+                    .text_system()
+                    .shape_line(hint, font_size, &[run], None)
+            });
+        let error = || {
+            input
+                .error_animation
+                .value_in(window, if input.error { 1.0 } else { 0.0 })
+        };
+        // A pattern hint replaces the placeholder (`setPlaceholderHidden`).
+        let placeholder = (!input.placeholder.is_empty() && hint.is_none()).then(|| {
+            paint::placeholder_line(
+                paint::Placeholder {
+                    text: &input.placeholder,
+                    shift: input
+                        .placeholder_animation
+                        .value_in(window, if input.placeholder_shifted { 1.0 } else { 0.0 }),
+                    focused: input
+                        .focused_animation
+                        .value_in(window, if input.focused { 1.0 } else { 0.0 }),
+                    error: error(),
+                },
+                st,
+                bounds,
+                palette,
+                window,
+            )
+        });
+
+        let line_height = font_height(st.style.font);
+        let inner = input.text_width_inside(bounds.size.width);
+        let cursor_x = line.x_for_index(input.text_to_display(input.buffer.cursor()));
+        let scroll_x = next_scroll(input.scroll_x, cursor_x, line.width, inner);
+        let text_bounds = Bounds::new(
+            point(bounds.left() + px_of(st.text_margins.left), bounds.top()),
+            size(inner, bounds.size.height),
+        );
+        let origin = point(
+            bounds.left() + input.text_start(bounds.size.width, line.width) - scroll_x,
+            bounds.top() + px_of(st.text_margins.top),
+        );
+        let mut quads = if st.border_radius.0 > 0 {
+            vec![paint::round_surrounding(
+                st,
+                bounds,
+                palette,
+                input.focus.is_focused(window),
+            )]
+        } else {
+            let mut quads = vec![fill(bounds, hsla(st.text_bg.resolve(palette)))];
+            quads.extend(paint::border_quads(
+                paint::Border {
+                    shown: input.border_shown.value_in(window, 1.0),
+                    opacity: input
+                        .border_opacity
+                        .value_in(window, if input.border_visible { 1.0 } else { 0.0 }),
+                    start: input.border_start,
+                    error: error(),
+                },
+                st,
+                bounds,
+                palette,
+            ));
+            quads
+        };
+        if !selected.is_empty() {
+            let clip = |x: Pixels| x.clamp(text_bounds.left(), text_bounds.right());
+            let start = clip(origin.x + line.x_for_index(selected.start));
+            let end = clip(origin.x + line.x_for_index(selected.end));
+            quads.push(fill(
+                Bounds::from_corners(point(start, origin.y), point(end, origin.y + line_height)),
+                hsla(palette.get(ColorId::MsgInBgSelected)),
+            ));
+        }
+        let cursor = (input.focus.is_focused(window)
+            && input.cursor_visible
+            && selected.is_empty())
+        .then(|| {
+            fill(
+                Bounds::new(
+                    point(origin.x + cursor_x, origin.y),
+                    size(px(1.0), line_height),
+                ),
+                hsla(st.text_fg.resolve(palette)),
+            )
+        });
+        Prepaint {
+            quads,
+            placeholder,
+            line,
+            hint,
+            origin,
+            line_height,
+            cursor,
+            text_bounds,
+            scroll_x,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        prepaint: &mut Prepaint,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.input.read(cx).focus.clone();
+        window.handle_input(
+            &focus,
+            ElementInputHandler::new(bounds, self.input.clone()),
+            cx,
+        );
+        for quad in prepaint.quads.drain(..) {
+            window.paint_quad(quad);
+        }
+        if let Some((placeholder, origin, line_height)) = prepaint.placeholder.take() {
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                if let Err(error) =
+                    placeholder.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx)
+                {
+                    tracing::warn!(%error, "cannot paint a placeholder");
+                }
+            });
+        }
+        let mask = gpui::ContentMask {
+            bounds: prepaint.text_bounds,
+        };
+        window.with_content_mask(Some(mask), |window| {
+            let Prepaint {
+                line,
+                origin,
+                line_height,
+                ..
+            } = &*prepaint;
+            if let Err(error) = line.paint(
+                *origin,
+                *line_height,
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            ) {
+                tracing::warn!(%error, "cannot paint a field's text");
+            }
+            if let Some(hint) = prepaint.hint.take() {
+                let at = point(prepaint.origin.x + prepaint.line.width, prepaint.origin.y);
+                if let Err(error) = hint.paint(
+                    at,
+                    prepaint.line_height,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                ) {
+                    tracing::warn!(%error, "cannot paint a field's hint");
+                }
+            }
+        });
+        if let Some(cursor) = prepaint.cursor.take() {
+            window.paint_quad(cursor);
+        }
+        let (line, scroll_x) = (prepaint.line.clone(), prepaint.scroll_x);
+        self.input.update(cx, |input, _| {
+            input.last_line = Some(line);
+            input.last_bounds = Some(bounds);
+            input.scroll_x = scroll_x;
+        });
     }
 }
 

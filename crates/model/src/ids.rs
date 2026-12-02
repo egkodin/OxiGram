@@ -40,3 +40,19 @@ pub struct FolderId(pub i32);
 /// A Saved Messages topic: the messages saved from one chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SavedTopicId(pub i64);
+
+/// A user or a chat acting in a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sender {
+    User(UserId),
+    Chat(ChatId),
+}
+
+impl From<td_api::enums::MessageSender> for Sender {
+    fn from(sender: td_api::enums::MessageSender) -> Self {
+        match sender {
+            td_api::enums::MessageSender::User(user) => Self::User(UserId(user.user_id)),
+            td_api::enums::MessageSender::Chat(chat) => Self::Chat(ChatId(chat.chat_id)),
+        }
+    }
+}

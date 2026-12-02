@@ -8,13 +8,11 @@
 mod chrome;
 mod code;
 mod code_input;
-pub(crate) mod country_box;
 mod email;
 mod errors;
 mod new_password;
 mod password;
 mod phone;
-mod phone_fields;
 mod qr;
 pub(crate) mod signup;
 mod start;
@@ -22,15 +20,22 @@ mod step;
 pub(crate) mod terms;
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, KeyBinding, ParentElement, Pixels, Render,
-    Styled, Subscription, Window, actions, div, prelude::*,
+    AnyView, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, ParentElement,
+    Pixels, Render, Styled, Subscription, Window, actions, div, prelude::*,
 };
 use model::auth;
 use style::intro::{INTRO_COVER_DURATION, INTRO_SLIDE_DURATION};
 use ui::anim::{Easing, Simple};
 
+use self::code::CodeStep;
+use self::email::EmailStep;
+use self::password::PasswordStep;
+use self::phone::PhoneStep;
+use self::qr::QrStep;
+use self::signup::SignupStep;
+use self::start::StartStep;
 use crate::store::StoreEvent;
-use step::{Geometry, Header, Kind, Step, StepEvent, Visibility};
+use step::{Geometry, Header, Kind, StepEvent, StepView, Visibility};
 
 pub(crate) use step::{Data, Shared};
 
@@ -44,7 +49,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Back, Some(CONTEXT)),
     ]);
     code_input::bind_keys(cx);
-    country_box::bind_keys(cx);
+    phone::bind_keys(cx);
     terms::bind_keys(cx);
 }
 
@@ -61,6 +66,96 @@ enum Stack {
     Forward,
     Replace,
     Back,
+}
+
+/// One step of the sign-in flow.
+#[derive(Debug, Clone)]
+enum Step {
+    Start(Entity<StartStep>),
+    Qr(Entity<QrStep>),
+    Phone(Entity<PhoneStep>),
+    Code(Entity<CodeStep>),
+    Password(Entity<PasswordStep>),
+    Signup(Entity<SignupStep>),
+    Email(Entity<EmailStep>),
+}
+
+macro_rules! each_step {
+    ($step:expr, $entity:ident => $body:expr) => {
+        match $step {
+            Step::Start($entity) => $body,
+            Step::Qr($entity) => $body,
+            Step::Phone($entity) => $body,
+            Step::Code($entity) => $body,
+            Step::Password($entity) => $body,
+            Step::Signup($entity) => $body,
+            Step::Email($entity) => $body,
+        }
+    };
+}
+
+impl Step {
+    fn new(kind: Kind, shared: &Shared, window: &mut Window, cx: &mut App) -> Self {
+        let shared = shared.clone();
+        match kind {
+            Kind::Start => Self::Start(cx.new(StartStep::new)),
+            Kind::Qr => Self::Qr(cx.new(|cx| QrStep::new(shared, cx))),
+            Kind::Phone => Self::Phone(cx.new(|cx| PhoneStep::new(shared, window, cx))),
+            Kind::Code => Self::Code(cx.new(|cx| CodeStep::new(shared, window, cx))),
+            Kind::Password => Self::Password(cx.new(|cx| PasswordStep::new(shared, window, cx))),
+            Kind::Signup => Self::Signup(cx.new(|cx| SignupStep::new(shared, window, cx))),
+            Kind::Email => Self::Email(cx.new(|cx| EmailStep::new(shared, window, cx))),
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Start(_) => Kind::Start,
+            Self::Qr(_) => Kind::Qr,
+            Self::Phone(_) => Kind::Phone,
+            Self::Code(_) => Kind::Code,
+            Self::Password(_) => Kind::Password,
+            Self::Signup(_) => Kind::Signup,
+            Self::Email(_) => Kind::Email,
+        }
+    }
+
+    fn header(&self, cx: &App) -> Header {
+        each_step!(self, step => step.read(cx).header(cx))
+    }
+
+    fn view(&self) -> AnyView {
+        each_step!(self, step => step.clone().into())
+    }
+
+    fn submit(&self, window: &mut Window, cx: &mut App) {
+        each_step!(self, step => step.update(cx, |step, cx| step.submit(window, cx)));
+    }
+
+    fn activate(&self, window: &mut Window, cx: &mut App) {
+        each_step!(self, step => step.update(cx, |step, cx| step.activate(window, cx)));
+    }
+
+    fn auth_changed(&self, state: &auth::State, window: &mut Window, cx: &mut App) {
+        each_step!(self, step => step.update(cx, |step, cx| step.auth_changed(state, window, cx)));
+    }
+
+    /// Calls `on_event` with the step's navigation requests.
+    fn subscribe<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        on_event: impl Fn(&mut T, StepEvent, &mut Window, &mut Context<T>) + 'static,
+    ) -> gpui::Subscription {
+        each_step!(self, step => cx.subscribe_in(step, window, move |this, _, event, window, cx| {
+            on_event(this, *event, window, cx);
+        }))
+    }
+
+    /// Re-renders the intro when the step changes its header.
+    fn observe<T: 'static>(&self, cx: &mut Context<T>) -> gpui::Subscription {
+        each_step!(self, step => cx.observe(step, |_, _, cx| cx.notify()))
+    }
 }
 
 /// The step that is leaving, drawn while the new one shows.
@@ -506,14 +601,14 @@ impl Render for Intro {
         let frame = chrome::Frame {
             geometry,
             header: &header,
-            step: self.current(),
+            step: self.current().view(),
             error: self.error.as_ref().map(|error| (error, error_alpha)),
             departing: self
                 .departing
                 .as_ref()
                 .map(|departing| chrome::DepartingFrame {
                     header: &departing.header,
-                    step: &departing.step,
+                    step: departing.step.view(),
                     had_cover: departing.geometry_has_cover,
                     backwards: departing.direction == Direction::Back,
                 }),
@@ -528,7 +623,10 @@ impl Render for Intro {
             language_link: self.language_link.as_ref(),
             environment: self.shared.store.read(cx).environment(),
         };
-        let content = frame.render(cx.entity(), window, cx);
+        let intro = cx.entity();
+        let content = frame.render(cx, move |action, window, cx| {
+            intro.update(cx, |intro, cx| intro.chrome_action(action, window, cx));
+        });
         div()
             .id("intro")
             .key_context(CONTEXT)
@@ -546,24 +644,26 @@ impl Render for Intro {
 }
 
 impl Intro {
-    pub(crate) fn submit_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.submit(window, cx);
-    }
-
-    pub(crate) fn back_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_animating() {
-            self.back(window, cx);
-        }
-    }
-
-    pub(crate) fn shared(&self) -> &Shared {
-        &self.shared
-    }
-
-    pub(crate) fn terms(&self, cx: &App) -> Option<auth::Terms> {
-        match self.shared.auth(cx) {
-            auth::State::WaitRegistration { terms } => Some(terms.clone()),
-            _ => None,
+    fn chrome_action(
+        &mut self,
+        action: chrome::Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            chrome::Action::Submit => self.submit(window, cx),
+            chrome::Action::Back if !self.is_animating() => self.back(window, cx),
+            chrome::Action::Back => {}
+            chrome::Action::Language(pack) => {
+                let session = self.shared.store.read(cx).session().clone();
+                crate::lang::switch_to(&session, &pack, cx);
+            }
+            chrome::Action::Reset => errors::reset_account(&self.shared, window, cx),
+            chrome::Action::Terms => {
+                if let auth::State::WaitRegistration { terms } = self.shared.auth(cx) {
+                    terms::show(&self.shared.layers, terms.clone(), None, window, cx);
+                }
+            }
         }
     }
 }

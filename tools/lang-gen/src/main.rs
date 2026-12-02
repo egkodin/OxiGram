@@ -29,26 +29,29 @@ fn main() -> anyhow::Result<()> {
 
     let tdesktop_strings = read(&tdesktop.join(STRINGS_SOURCE))?;
     let oxigram_strings = read(&i18n.join("oxigram.strings"))?;
-    let code = strings::generate(
+    let catalog = strings::generate(
         &[
             (STRINGS_SOURCE, tdesktop_strings.as_str()),
             ("crates/i18n/oxigram.strings", oxigram_strings.as_str()),
         ],
         &provenance,
     )?;
-    write(&i18n.join("src/english.rs"), &code)?;
+    let data = i18n.join("data");
+    fs::create_dir_all(&data).with_context(|| format!("creating {}", data.display()))?;
+    write(&data.join("english.txt"), catalog.text.as_bytes())?;
+    write(&data.join("english.idx"), &catalog.index)?;
 
     let plural_source = read(&tdesktop.join(PLURAL_SOURCE))?;
     let code = plural::generate(&plural_source, &format!("{PLURAL_SOURCE} at {provenance}"))
         .with_context(|| format!("translating {PLURAL_SOURCE}"))?;
-    write(&i18n.join("src/plural_rules.rs"), &code)
+    write(&i18n.join("src/plural_rules.rs"), code.as_bytes())
 }
 
 fn read(path: &Path) -> anyhow::Result<String> {
     fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
-fn write(path: &Path, code: &str) -> anyhow::Result<()> {
+fn write(path: &Path, code: &[u8]) -> anyhow::Result<()> {
     fs::write(path, code).with_context(|| format!("writing {}", path.display()))
 }
 

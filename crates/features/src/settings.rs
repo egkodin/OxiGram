@@ -7,8 +7,13 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Global};
 use media::devices::Direction;
 use serde::{Deserialize, Serialize};
-use style::Palette;
+use style::color::Palette;
 use ui::Theme;
+
+use crate::playback_preferences::{Kind, Order, Repeat, Speed};
+
+/// The largest account list Telegram Desktop permits (with Premium).
+pub(crate) const MAX_SAVED_ACCOUNTS: usize = 6;
 
 /// Where the folders show (`chatFiltersHorizontal`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,15 +171,15 @@ struct Values {
     /// The interface scale in percent; 0 is the default (`kScaleAuto`).
     interface_scale: u32,
     /// Voices and rounds (`voicePlaybackSpeed`).
-    voice_speed: crate::speed::Speed,
+    voice_speed: Speed,
     /// Songs (`audioPlaybackSpeed`).
-    audio_speed: crate::speed::Speed,
-    song_repeat: crate::player::Repeat,
-    song_order: crate::player::Order,
+    audio_speed: Speed,
+    song_repeat: Repeat,
+    song_order: Order,
     song_volume: u8,
     unmuted_song_volume: u8,
     /// Videos in the viewer (`videoPlaybackSpeed`).
-    video_speed: crate::speed::Speed,
+    video_speed: Speed,
 }
 
 impl Default for Values {
@@ -203,13 +208,13 @@ impl Default for Values {
             capture_device: String::new(),
             power_saving: 0,
             interface_scale: 0,
-            voice_speed: crate::speed::Speed::default(),
-            audio_speed: crate::speed::Speed::default(),
-            song_repeat: crate::player::Repeat::default(),
-            song_order: crate::player::Order::default(),
+            voice_speed: Speed::default(),
+            audio_speed: Speed::default(),
+            song_repeat: Repeat::default(),
+            song_order: Order::default(),
             song_volume: 100,
             unmuted_song_volume: 100,
-            video_speed: crate::speed::Speed::default(),
+            video_speed: Speed::default(),
         }
     }
 }
@@ -338,19 +343,19 @@ pub(crate) fn follow_system_appearance(cx: &mut App) {
     }
 }
 
-pub(crate) fn speed(kind: crate::speed::Kind, cx: &App) -> crate::speed::Speed {
-    values(cx).map_or_else(crate::speed::Speed::default, |values| match kind {
-        crate::speed::Kind::Voice => values.voice_speed,
-        crate::speed::Kind::Audio => values.audio_speed,
-        crate::speed::Kind::Video => values.video_speed,
+pub(crate) fn speed(kind: Kind, cx: &App) -> Speed {
+    values(cx).map_or_else(Speed::default, |values| match kind {
+        Kind::Voice => values.voice_speed,
+        Kind::Audio => values.audio_speed,
+        Kind::Video => values.video_speed,
     })
 }
 
-pub(crate) fn set_speed(kind: crate::speed::Kind, speed: crate::speed::Speed, cx: &mut App) {
+pub(crate) fn set_speed(kind: Kind, speed: Speed, cx: &mut App) {
     change(cx, |values| match kind {
-        crate::speed::Kind::Voice => values.voice_speed = speed,
-        crate::speed::Kind::Audio => values.audio_speed = speed,
-        crate::speed::Kind::Video => values.video_speed = speed,
+        Kind::Voice => values.voice_speed = speed,
+        Kind::Audio => values.audio_speed = speed,
+        Kind::Video => values.video_speed = speed,
     });
 }
 
@@ -358,19 +363,19 @@ pub(crate) fn is_large_emoji(cx: &App) -> bool {
     values(cx).is_none_or(|values| values.large_emoji)
 }
 
-pub(crate) fn song_repeat(cx: &App) -> crate::player::Repeat {
-    values(cx).map_or_else(crate::player::Repeat::default, |values| values.song_repeat)
+pub(crate) fn song_repeat(cx: &App) -> Repeat {
+    values(cx).map_or_else(Repeat::default, |values| values.song_repeat)
 }
 
 pub(crate) fn cycle_song_repeat(cx: &mut App) {
     change(cx, |values| values.song_repeat = values.song_repeat.cycle());
 }
 
-pub(crate) fn song_order(cx: &App) -> crate::player::Order {
-    values(cx).map_or_else(crate::player::Order::default, |values| values.song_order)
+pub(crate) fn song_order(cx: &App) -> Order {
+    values(cx).map_or_else(Order::default, |values| values.song_order)
 }
 
-pub(crate) fn set_song_order(cx: &mut App, order: crate::player::Order) {
+pub(crate) fn set_song_order(cx: &mut App, order: Order) {
     change(cx, |values| values.song_order = order);
 }
 
@@ -443,7 +448,7 @@ pub fn send_by(cx: &App) -> SendBy {
     values(cx).map_or_else(SendBy::default, |values| values.send_by)
 }
 
-/// Open fields follow it (they observe [`Settings`]).
+/// Open chat composers read this preference when handling Enter.
 pub fn set_send_by(send_by: SendBy, cx: &mut App) {
     change(cx, |values| values.send_by = send_by);
 }
@@ -464,6 +469,11 @@ pub fn preset_power_saving(bits: u32, cx: &mut App) {
 
 pub(crate) fn power_saving(cx: &App) -> crate::power_saving::Saving {
     crate::power_saving::Saving(values(cx).map_or(0, |values| values.power_saving))
+}
+
+/// Whether the animation can run under the current power preferences.
+pub(crate) fn plays(flag: crate::power_saving::Flag, cx: &App) -> bool {
+    !power_saving(cx).has(flag)
 }
 
 pub(crate) fn set_power_saving(saving: crate::power_saving::Saving, cx: &mut App) {
@@ -608,11 +618,11 @@ pub fn accounts(cx: &App) -> (Vec<u32>, u32) {
 
 /// The first account alone when none are listed, and a listed active one.
 fn known_accounts(stored: Vec<u32>, active: u32) -> (Vec<u32>, u32) {
-    let mut list = Vec::with_capacity(crate::accounts::PREMIUM_MAX_ACCOUNTS);
+    let mut list = Vec::with_capacity(MAX_SAVED_ACCOUNTS);
     for &id in &stored {
         if !list.contains(&id) {
             list.push(id);
-            if list.len() == crate::accounts::PREMIUM_MAX_ACCOUNTS {
+            if list.len() == MAX_SAVED_ACCOUNTS {
                 break;
             }
         }
@@ -766,13 +776,13 @@ mod tests {
             capture_device: "coreaudio:mic".to_owned(),
             power_saving: 5,
             interface_scale: 150,
-            voice_speed: crate::speed::Speed::default().chosen(1.5),
-            audio_speed: crate::speed::Speed::default(),
-            song_repeat: crate::player::Repeat::All,
-            song_order: crate::player::Order::Shuffle,
+            voice_speed: Speed::default().chosen(1.5),
+            audio_speed: Speed::default(),
+            song_repeat: Repeat::All,
+            song_order: Order::Shuffle,
             song_volume: 0,
             unmuted_song_volume: 50,
-            video_speed: crate::speed::Speed::default().toggled(),
+            video_speed: Speed::default().toggled(),
         };
         let sibling = path.with_extension("json.tmp");
         std::fs::write(&sibling, b"other writer").unwrap();

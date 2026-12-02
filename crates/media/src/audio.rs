@@ -17,14 +17,10 @@ use ffmpeg::software::resampling;
 use ffmpeg::{ChannelLayout, Packet, codec, frame, media};
 use ffmpeg_next as ffmpeg;
 
+use crate::devices::{output_is_silent, output_stream};
 use crate::input::Origin;
-use crate::player::output_stream;
 use crate::stream::{Signal, Stream};
-
-/// The speeds the players take (`kSpeedMin`, `kSpeedMax` are 0.5 and 2.5;
-/// a little room on both sides).
-pub const MIN_SPEED: f32 = 0.25;
-pub const MAX_SPEED: f32 = 4.0;
+use crate::{MAX_SPEED, MIN_SPEED};
 
 /// Decoded sound kept ahead of the output.
 const AHEAD: Duration = Duration::from_millis(500);
@@ -34,14 +30,6 @@ const POLL: Duration = Duration::from_millis(20);
 const SILENT_RATE: u32 = 48_000;
 const SILENT_CHANNELS: u16 = 2;
 const SILENT_TICK: Duration = Duration::from_millis(10);
-
-/// Set by automated runs: players keep time without opening the output.
-pub(crate) static IS_SILENT: AtomicBool = AtomicBool::new(false);
-
-/// Players started from now on play nothing aloud; their clocks still run.
-pub fn silence_output() {
-    IS_SILENT.store(true, Ordering::Relaxed);
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
@@ -320,7 +308,7 @@ enum Output {
 
 impl Output {
     fn open() -> Self {
-        if IS_SILENT.load(Ordering::Relaxed) {
+        if output_is_silent() {
             return Self::Silent;
         }
         let device = crate::devices::device(crate::devices::Direction::Output);
@@ -378,7 +366,7 @@ fn keep_time(shared: &Shared) {
 /// The decoder thread: opens the file, says how long it is, then decodes
 /// until the player closes.
 fn decode(origin: Origin, shared: &Shared, opened: &SyncSender<Result<(), AudioError>>) {
-    let mut source = match Source::open(origin, shared) {
+    let (mut source, duration_us) = match Source::open(origin, shared) {
         Ok(source) => source,
         Err(error) => {
             if !matches!(error, AudioError::NoAudio) {
@@ -390,8 +378,7 @@ fn decode(origin: Origin, shared: &Shared, opened: &SyncSender<Result<(), AudioE
             return;
         }
     };
-    let micros = u64::try_from(source.duration.as_micros()).unwrap_or(u64::MAX);
-    shared.duration.store(micros, Ordering::Relaxed);
+    shared.duration.store(duration_us, Ordering::Relaxed);
     let _ = opened.send(Ok(()));
     if let Err(error) = source.play(shared) {
         tracing::warn!(%error, "the sound stopped");
@@ -405,11 +392,10 @@ struct Source {
     decoder: ffmpeg::decoder::Audio,
     resampler: Option<(resampling::Context, (Sample, ChannelLayout, u32))>,
     target: ChannelLayout,
-    duration: Duration,
 }
 
 impl Source {
-    fn open(origin: Origin, shared: &Shared) -> Result<Self, AudioError> {
+    fn open(origin: Origin, shared: &Shared) -> Result<(Self, u64), AudioError> {
         ffmpeg::init().map_err(AudioError::Open)?;
         ffmpeg::log::set_level(ffmpeg::log::Level::Quiet);
         let input = origin.open().map_err(AudioError::Open)?;
@@ -421,17 +407,18 @@ impl Source {
         let decoder = codec::Context::from_parameters(stream.parameters())
             .and_then(|context| context.decoder().audio())
             .map_err(AudioError::Open)?;
-        let duration =
-            u64::try_from(input.duration()).map_or(Duration::ZERO, Duration::from_micros);
+        let duration_us = u64::try_from(input.duration()).unwrap_or(0);
         let channels = i32::try_from(shared.channels).unwrap_or(2);
-        Ok(Self {
-            input,
-            index,
-            decoder,
-            resampler: None,
-            target: ChannelLayout::default(channels),
-            duration,
-        })
+        Ok((
+            Self {
+                input,
+                index,
+                decoder,
+                resampler: None,
+                target: ChannelLayout::default(channels),
+            },
+            duration_us,
+        ))
     }
 
     /// Decodes into the buffer until the end or the player closes.
@@ -621,7 +608,7 @@ mod tests {
     const CLIP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/clip.mp4");
 
     fn silent(path: &str, start: Duration) -> AudioPlayer {
-        silence_output();
+        crate::silence_output();
         AudioPlayer::open(Path::new(path), start, 100).expect("the tone opens")
     }
 
@@ -715,7 +702,7 @@ mod tests {
 
     #[test]
     fn a_file_without_sound_says_so() {
-        silence_output();
+        crate::silence_output();
         let error = AudioPlayer::open(Path::new(CLIP), Duration::ZERO, 100).expect_err("no sound");
         assert!(matches!(error, AudioError::NoAudio), "{error:?}");
     }

@@ -1,6 +1,7 @@
 //! The bar under the pinned message that offers to add, block or report
 //! the other side of a new chat (`ContactStatus`).
 
+use crate::presentation::date_format;
 use std::rc::Rc;
 
 use chrono::Local;
@@ -20,7 +21,7 @@ use style::info::TOP_BAR_ARROW_PADDING;
 use style::widgets::{DEFAULT_TOAST, FlatButton};
 use ui::{FlatLabel, IconButton, Markup, color, font, font_height};
 
-use super::{HistoryEvent, HistoryView, layout, menu};
+use super::{HistoryEvent, HistoryView, TOAST_DURATION};
 use crate::boxes::{self, Callback, ConfirmArgs};
 use crate::lang::{format_phone, strings, tr, tr_with};
 use crate::peer_menu::{on_confirm, send};
@@ -110,7 +111,7 @@ impl HistoryView {
     /// The bar, while TDLib offers one for the chat.
     // shortcut: no narrow-window icons, no emoji status notice and no long-text shift away from the close button; with M8 polish.
     pub(super) fn contact_status(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let chat = self.store.read(cx).state().chats.chat(self.chat)?;
+        let chat = self.store.read(cx).state().chats().chat(self.chat)?;
         let offer = Offer::of(chat.action_bar.as_ref()?, chat.user().is_some());
         if let Offer::RequestInfo {
             title, is_channel, ..
@@ -179,13 +180,13 @@ impl HistoryView {
     /// "Add contact", or "Add Ben to contacts" when it is the only button.
     fn add_text(&self, cx: &Context<Self>) -> String {
         let state = self.store.read(cx).state();
-        let chat = state.chats.chat(self.chat);
+        let chat = state.chats().chat(self.chat);
         let is_alone = chat
             .and_then(|chat| chat.action_bar.as_ref())
             .is_some_and(|bar| *bar == ActionBar::AddContact);
         let name = chat
             .and_then(Chat::user)
-            .and_then(|user| state.chats.user(user))
+            .and_then(|user| state.chats().user(user))
             .map(|user| user.first_name.clone());
         match name.filter(|_| is_alone) {
             Some(name) => tr_with(cx, key::lng_new_contact_add_name, &[("user", &name)]),
@@ -261,10 +262,10 @@ impl HistoryView {
     fn add_contact(&self, cx: &mut Context<Self>) {
         let state = self.store.read(cx).state();
         let Some(user) = state
-            .chats
+            .chats()
             .chat(self.chat)
             .and_then(Chat::user)
-            .and_then(|user| state.chats.user(user))
+            .and_then(|user| state.chats().user(user))
         else {
             return;
         };
@@ -277,11 +278,11 @@ impl HistoryView {
     // shortcut: tdesktop's block box also offers to report and delete the chat (`PeerMenuBlockUserBox`); with M6.
     fn confirm_block(&self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.store.read(cx).state();
-        let Some(user) = state.chats.chat(self.chat).and_then(Chat::user) else {
+        let Some(user) = state.chats().chat(self.chat).and_then(Chat::user) else {
             return;
         };
         let name = state
-            .chats
+            .chats()
             .chat(self.chat)
             .map_or_else(String::new, |chat| chat.title.clone());
         let confirmed = on_confirm(
@@ -301,7 +302,7 @@ impl HistoryView {
 
     /// Reports the group or channel, leaves it and goes back.
     fn confirm_report(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat) = self.store.read(cx).state().chats.chat(self.chat) else {
+        let Some(chat) = self.store.read(cx).state().chats().chat(self.chat) else {
             return;
         };
         let (sure, removal) = match chat.kind {
@@ -336,16 +337,16 @@ impl HistoryView {
     fn confirm_share(&self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.store.read(cx).state();
         let Some(user) = state
-            .chats
+            .chats()
             .chat(self.chat)
             .and_then(Chat::user)
-            .and_then(|user| state.chats.user(user))
+            .and_then(|user| state.chats().user(user))
         else {
             return;
         };
         let phone = state
             .me
-            .and_then(|me| state.chats.user(me))
+            .and_then(|me| state.chats().user(me))
             .map_or_else(String::new, |me| format_phone(me.phone.expose()));
         let text = bold_fill(
             strings(cx).text(key::lng_new_contact_share_sure),
@@ -383,13 +384,13 @@ impl HistoryView {
             return;
         };
         let now = Local::now();
-        let day = layout::day(*date, &Local).unwrap_or_else(|| now.date_naive());
+        let day = date_format::day(*date, &Local).unwrap_or_else(|| now.date_naive());
         let when = tr_with(
             cx,
             key::lng_mediaview_date_time,
             &[
-                ("date", &layout::date_badge(strings(cx), day, &now)),
-                ("time", &layout::time(*date, &Local)),
+                ("date", &date_format::date_badge(strings(cx), day, &now)),
+                ("time", &date_format::time(*date, &Local)),
             ],
         );
         let body = bold_fill(
@@ -438,7 +439,7 @@ impl HistoryView {
             Ok(()) => {
                 if let Some(text) = done {
                     layers.update(cx, |layers, cx| {
-                        layers.show_toast(text.into(), &DEFAULT_TOAST, menu::TOAST_DURATION, cx);
+                        layers.show_toast(text.into(), &DEFAULT_TOAST, TOAST_DURATION, cx);
                     });
                 }
             }

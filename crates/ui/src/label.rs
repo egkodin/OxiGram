@@ -8,7 +8,8 @@ use gpui::{
     Pixels, RenderOnce, SharedString, StyledText, TextAlign, UnderlineStyle, Window, div,
     prelude::*, px,
 };
-use style::{Align, ColorRef};
+use style::color::ColorRef;
+use style::geometry::Align;
 
 use crate::font::{font_height, text_style};
 use crate::theme::color;

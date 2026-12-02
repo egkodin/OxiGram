@@ -14,7 +14,7 @@ use gpui::{
     SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use model::{Environment, Parameters, Secret};
-use style::{ColorId, ColorRef};
+use style::color::{ColorId, ColorRef};
 use td_api::enums::{LogStream, OptionValue};
 use td_api::functions::{GetOption, SetLogStream};
 use td_api::types::LogStreamEmpty;

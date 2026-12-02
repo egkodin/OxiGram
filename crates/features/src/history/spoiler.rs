@@ -10,8 +10,8 @@ use gpui::{
 use model::message::{Content, Message};
 
 use super::HistoryView;
-use super::bubble::OnClick;
-use super::photo::Photo;
+use super::OnClick;
+use super::picture::Photo;
 
 /// Dots per 1000 square points, about tdesktop's particle density.
 const DENSITY: f32 = 6.0;

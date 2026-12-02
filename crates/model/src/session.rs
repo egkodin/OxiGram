@@ -2,34 +2,14 @@ use std::future::Future;
 
 use futures::FutureExt as _;
 use td_api::enums::OptionValue;
-use td_api::functions::{
-    CancelDownloadFile, DownloadFile, GetCountries, GetCountryCode, GetFile,
-    GetFileDownloadedPrefixSize, LoadChats, SetOption, SetProfilePhoto, SetTdlibParameters,
-};
+use td_api::functions::{SetOption, SetProfilePhoto, SetTdlibParameters};
 use td_api::types::{InputChatPhotoStatic, InputFileLocal, OptionValueBoolean, OptionValueString};
 pub use tg::ClientId;
 use tg::TdError;
 
-use crate::auth;
-use crate::chat::ChatList;
-use crate::ids::FileId;
-use crate::phone::Country;
 use crate::secret::Secret;
 
 /// Sends the user's actions to TDLib. Cheap to clone.
-/// `downloadFile`'s priority for a file a player streams, the highest, as
-/// tdesktop's streaming loader asks.
-const STREAMING_PRIORITY: i32 = 32;
-
-/// A file's downloaded part on disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PartialFile {
-    /// Empty until the download wrote something.
-    pub path: Option<String>,
-    pub is_loading: bool,
-    pub is_complete: bool,
-}
-
 #[derive(Debug, Clone)]
 pub struct Session {
     client: tg::Client,
@@ -80,13 +60,6 @@ pub struct Parameters {
     pub views: Views,
 }
 
-/// Whether a chat list has more chats to load.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListLoad {
-    HasMore,
-    Complete,
-}
-
 /// A request TDLib did not complete.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]
@@ -101,6 +74,10 @@ impl RequestError {
             error => error.to_string(),
         }
     }
+}
+
+pub(crate) fn done(result: Result<td_api::types::Ok, tg::TdError>) -> Result<(), RequestError> {
+    result.map(drop).map_err(RequestError::from)
 }
 
 impl Session {
@@ -124,15 +101,6 @@ impl Session {
 
     pub(crate) fn views(&self) -> Views {
         self.views
-    }
-
-    /// Takes a sign-in step. The future reports whether TDLib accepted it;
-    /// the result itself arrives as the next authorization state.
-    pub fn auth(
-        &self,
-        action: auth::Action,
-    ) -> impl Future<Output = Result<(), auth::Error>> + Send + use<> {
-        action.send(&self.client)
     }
 
     /// Answers `authorizationStateWaitTdlibParameters`. Every database is on,
@@ -227,181 +195,7 @@ impl Session {
             .map(|result| result.map(drop).map_err(RequestError))
     }
 
-    /// Asks TDLib for `limit` more chats of `list`; they arrive as updates.
-    pub fn load_chats(
-        &self,
-        list: ChatList,
-        limit: i32,
-    ) -> impl Future<Output = Result<ListLoad, RequestError>> + Send + use<> {
-        self.client
-            .request(&LoadChats {
-                chat_list: Some(Box::new(list.to_td())),
-                limit,
-            })
-            .map(|result| match result {
-                Ok(_) => Ok(ListLoad::HasMore),
-                // TDLib answers 404 once the whole list is loaded.
-                Err(TdError::Td { code: 404, .. }) => Ok(ListLoad::Complete),
-                Err(error) => Err(RequestError(error)),
-            })
-    }
-
-    /// Starts downloading a file; progress arrives as file updates. Priority
-    /// runs from 1 (lowest) to 32.
-    pub fn download_file(
-        &self,
-        file: FileId,
-        priority: i32,
-    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        self.client
-            .request(&DownloadFile {
-                file_id: file.0,
-                priority,
-                offset: 0,
-                limit: 0,
-                synchronous: false,
-            })
-            .map(|result| result.map(drop).map_err(RequestError))
-    }
-
-    /// Downloads `file` and resolves to its path once it is on disk, at once
-    /// if it already is; `None` when the download stopped short.
-    pub fn fetch_file(
-        &self,
-        file: FileId,
-        priority: i32,
-    ) -> impl Future<Output = Result<Option<String>, RequestError>> + Send + use<> {
-        self.client
-            .request(&DownloadFile {
-                file_id: file.0,
-                priority,
-                offset: 0,
-                limit: 0,
-                synchronous: true,
-            })
-            .map(|result| {
-                result
-                    .map(|file| crate::file::File::from(file).path)
-                    .map_err(RequestError)
-            })
-    }
-
-    /// Downloads `file` and resolves to it once the download stops, done
-    /// (with its path) or short of it.
-    pub fn download_whole_file(
-        &self,
-        file: FileId,
-        priority: i32,
-    ) -> impl Future<Output = Result<crate::file::File, RequestError>> + Send + use<> {
-        self.client
-            .request(&DownloadFile {
-                file_id: file.0,
-                priority,
-                offset: 0,
-                limit: 0,
-                synchronous: true,
-            })
-            .map(|result| result.map(crate::file::File::from).map_err(RequestError))
-    }
-
-    /// Downloads `limit` bytes of `file` from `offset` at the top priority,
-    /// as a player streaming it does; a range already on disk is skipped,
-    /// and a download running elsewhere in the file moves here.
-    pub fn download_range(
-        &self,
-        file: FileId,
-        offset: i64,
-        limit: i64,
-    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        self.client
-            .request(&DownloadFile {
-                file_id: file.0,
-                priority: STREAMING_PRIORITY,
-                offset,
-                limit,
-                synchronous: false,
-            })
-            .map(|result| result.map(drop).map_err(RequestError))
-    }
-
-    /// How many bytes of `file` are on disk from `offset` on.
-    pub fn downloaded_prefix(
-        &self,
-        file: FileId,
-        offset: i64,
-    ) -> impl Future<Output = Result<i64, RequestError>> + Send + use<> {
-        self.client
-            .request(&GetFileDownloadedPrefixSize {
-                file_id: file.0,
-                offset,
-            })
-            .map(|result| result.map(|prefix| prefix.size).map_err(RequestError))
-    }
-
-    /// Where `file`'s downloaded part is on disk, even before it is
-    /// complete.
-    /// `file` as TDLib has it now.
-    pub fn file(
-        &self,
-        file: FileId,
-    ) -> impl Future<Output = Result<crate::file::File, RequestError>> + Send + use<> {
-        self.client
-            .request(&GetFile { file_id: file.0 })
-            .map(|result| result.map(crate::file::File::from).map_err(RequestError))
-    }
-
-    pub fn partial_file(
-        &self,
-        file: FileId,
-    ) -> impl Future<Output = Result<PartialFile, RequestError>> + Send + use<> {
-        self.client
-            .request(&GetFile { file_id: file.0 })
-            .map(|result| {
-                result
-                    .map(|file| PartialFile {
-                        path: Some(file.local.path).filter(|path| !path.is_empty()),
-                        is_loading: file.local.is_downloading_active,
-                        is_complete: file.local.is_downloading_completed,
-                    })
-                    .map_err(RequestError)
-            })
-    }
-
-    /// Stops a download; the part already loaded stays for a later one.
-    pub fn cancel_download_file(
-        &self,
-        file: FileId,
-    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        self.client
-            .request(&CancelDownloadFile {
-                file_id: file.0,
-                only_if_pending: false,
-            })
-            .map(|result| result.map(drop).map_err(RequestError))
-    }
-
     pub(crate) fn client(&self) -> &tg::Client {
         &self.client
-    }
-
-    /// The countries for the phone number screen, localized to the current
-    /// language pack.
-    pub fn countries(
-        &self,
-    ) -> impl Future<Output = Result<Vec<Country>, RequestError>> + Send + use<> {
-        self.client.request(&GetCountries {}).map(|result| {
-            result
-                .map(|countries| countries.countries.into_iter().map(Country::from).collect())
-                .map_err(RequestError)
-        })
-    }
-
-    /// The ISO 3166-1 code of the country the user connects from, by IP.
-    pub fn country_code(
-        &self,
-    ) -> impl Future<Output = Result<String, RequestError>> + Send + use<> {
-        self.client
-            .request(&GetCountryCode {})
-            .map(|result| result.map(|code| code.text).map_err(RequestError))
     }
 }

@@ -2,7 +2,8 @@ use gpui::{
     App, Div, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, div, px, relative,
 };
 use gpui::{ParentElement as _, Styled as _};
-use style::{ColorId, ColorRef, Icon};
+use style::color::{ColorId, ColorRef};
+use style::icons::Icon;
 use ui::anim::{Easing, Simple};
 use ui::{color, icon};
 

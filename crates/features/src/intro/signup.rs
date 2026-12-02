@@ -330,7 +330,7 @@ pub(crate) fn photo_button(
     let st = &DEFAULT_USERPIC_BUTTON;
     let size = px_of(st.photo_size);
     let icon = icon_size(st.change_icon);
-    let centered = |position: style::Px, inner: gpui::Pixels| {
+    let centered = |position: style::geometry::Px, inner: gpui::Pixels| {
         if position.0 < 0 {
             (size - inner) / 2.0
         } else {

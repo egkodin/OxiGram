@@ -1,49 +1,36 @@
 //! oxigram's screens. Each follows a Telegram Desktop screen and reads the
 //! model through the [`Store`]; none of them sees a TDLib type.
 
-pub mod accounts;
-pub mod boxes;
-mod call_history;
-mod columns;
-mod connecting;
-mod contacts_box;
-mod create_chat;
-mod currency;
-mod dialogs;
-mod downloads;
-mod file_sizes;
-mod hashtags;
-mod history;
-mod info;
-mod intro;
-pub mod lang;
-mod launch;
-pub mod layers;
-mod links;
-mod lottie;
-mod main_menu;
-mod main_view;
-mod payments;
-mod peer_list;
-mod peer_menu;
-mod player;
-mod power_saving;
-mod presence;
-mod ranked;
-mod recipients_box;
-mod root;
+mod account;
+pub use account::{accounts, store};
+mod chat_list;
 pub mod settings;
+pub(crate) use chat_list::{contacts_box, dialogs, recipients_box};
+mod overlay;
+pub use overlay::{boxes, layers, toast};
+pub(crate) use overlay::{connecting, launch, payments, peer_list, peer_menu};
+mod playback;
+pub(crate) use playback::{player, speed};
+mod media_support;
+pub(crate) use media_support::{playback_preferences, power_saving, streaming};
+mod screens;
+pub(crate) use screens::{call_history, downloads, info, links};
+mod presentation;
+pub use presentation::lang;
+pub(crate) use presentation::{
+    currency, file_sizes, hashtags, lottie, message_presentation, ranked, status,
+};
+mod window;
+pub use window::title_bar;
+pub(crate) use window::{create_chat, main_menu, main_view, presence, root};
+mod columns;
+mod history;
+mod intro;
 mod settings_screen;
-mod speed;
-mod status;
-pub mod store;
-mod streaming;
 mod swipe;
-pub mod title_bar;
 
 /// What the app calls itself in its title bar and menu footer.
 pub const APP_NAME: &str = "OxiGram";
-pub mod toast;
 
 use gpui::{App, Pixels, px};
 
@@ -76,7 +63,7 @@ pub fn init(cx: &mut App) {
 }
 
 /// A style length in window pixels.
-pub(crate) fn px_of(value: style::Px) -> Pixels {
+pub(crate) fn px_of(value: style::geometry::Px) -> Pixels {
     #[expect(clippy::cast_precision_loss, reason = "style sizes are small")]
     px(value.0 as f32)
 }

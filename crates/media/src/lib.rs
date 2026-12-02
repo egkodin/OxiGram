@@ -19,8 +19,14 @@ pub mod stream;
 mod video;
 mod waveform;
 
-pub use audio::{AudioError, AudioPlayer, MAX_SPEED, MIN_SPEED, silence_output};
+pub use audio::{AudioError, AudioPlayer};
 pub use capture::{Progress, RecordError, Recorded, Recorder, Source, Stopping};
 pub use decode::{DecodeError, Decoded, decode};
-pub use player::{PlayError, Player};
+pub use devices::{PlayError, silence_output};
+pub use player::Player;
 pub use video::{Output, VideoDecoder, VideoError, VideoFrame, VideoInfo};
+
+/// The speeds the players take (`kSpeedMin`, `kSpeedMax` are 0.5 and 2.5;
+/// a little room on both sides).
+pub const MIN_SPEED: f32 = 0.25;
+pub const MAX_SPEED: f32 = 4.0;
