@@ -33,10 +33,21 @@ impl Layout {
         }
     }
 
-    fn archive_root(self) -> &'static str {
+    fn zip_suffix(self, arch: &str, launched: bool) -> Option<&'static str> {
+        match (self, arch, launched) {
+            (Self::Mac, "aarch64", false) => Some("macos-arm64-app.zip"),
+            (Self::Linux, "x86_64", true) => Some("linux-x86_64.zip"),
+            (Self::Windows, "x86_64", true) => Some("windows-x86_64.zip"),
+            // Never install a single executable over a directory or vice versa.
+            _ => None,
+        }
+    }
+
+    fn launcher_entry(self, version: &Version) -> Option<String> {
         match self {
-            Self::Mac => "OxiGram.app",
-            Self::Linux | Self::Windows => "OxiGram",
+            Self::Linux => Some(format!("OxiGram-{version}-linux-x86_64")),
+            Self::Windows => Some(format!("OxiGram-{version}-windows-x86_64.exe")),
+            Self::Mac => None,
         }
     }
 
@@ -107,23 +118,9 @@ impl Package {
         })
     }
 
-    pub(super) fn suffix(&self) -> String {
-        let arch = match std::env::consts::ARCH {
-            "aarch64" => "arm64",
-            arch => arch,
-        };
-        if self.launcher.is_some() {
-            return match self.layout {
-                Layout::Mac => format!("macos-{arch}"),
-                Layout::Linux => format!("linux-{arch}"),
-                Layout::Windows => format!("windows-{arch}.exe"),
-            };
-        }
-        match self.layout {
-            Layout::Mac => format!("macos-{arch}.zip"),
-            Layout::Linux => format!("linux-{arch}.tar.gz"),
-            Layout::Windows => format!("windows-{arch}.zip"),
-        }
+    pub(super) fn suffix(&self) -> Option<&'static str> {
+        self.layout
+            .zip_suffix(std::env::consts::ARCH, self.launcher.is_some())
     }
 
     pub(super) fn prepare(
@@ -164,35 +161,32 @@ impl Package {
             .tempdir_in(parent)
             .context("creating a staging folder beside OxiGram")?;
         let staging = temporary.path();
+        let archive_path = staging.join("download.zip");
+        let archive = update.download(&archive_path)?;
         let (incoming, executable) = if self.launcher.is_some() {
+            let name = self
+                .layout
+                .launcher_entry(&update.version)
+                .context("expected a standalone ZIP for this platform")?;
             let path = staging.join(if cfg!(windows) {
                 "incoming.exe"
             } else {
                 "incoming"
             });
-            drop(update.download(&path)?);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-            }
+            oxigram_package::unpack_launcher(archive, &name, &path)?;
             (path.clone(), path)
         } else {
-            let archive_path = staging.join("download");
-            let compressed = update.download(&archive_path)?;
-            oxigram_package::unpack(
-                compressed,
-                staging,
-                self.layout.archive_root(),
-                !matches!(self.layout, Layout::Linux),
-            )?;
-            fs::remove_file(archive_path)?;
-            let incoming = staging.join(self.layout.archive_root());
+            ensure!(
+                matches!(self.layout, Layout::Mac),
+                "expected a macOS application ZIP"
+            );
+            oxigram_package::unpack(archive, staging, "OxiGram.app", true)?;
+            let incoming = staging.join("OxiGram.app");
             validate(self.layout, &incoming, &update.version)?;
             let executable = incoming.join(self.layout.executable());
             (incoming, executable)
         };
+        fs::remove_file(archive_path)?;
 
         #[cfg(target_os = "macos")]
         ensure!(
@@ -371,6 +365,35 @@ fn inventory(root: &Path, dir: &Path, paths: &mut BTreeSet<String>) -> anyhow::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zip_updates_keep_the_installation_type() {
+        assert_eq!(
+            Layout::Mac.zip_suffix("aarch64", false),
+            Some("macos-arm64-app.zip")
+        );
+        assert_eq!(
+            Layout::Linux.zip_suffix("x86_64", true),
+            Some("linux-x86_64.zip")
+        );
+        assert_eq!(
+            Layout::Windows.zip_suffix("x86_64", true),
+            Some("windows-x86_64.zip")
+        );
+        assert!(Layout::Mac.zip_suffix("aarch64", true).is_none());
+        assert!(Layout::Linux.zip_suffix("x86_64", false).is_none());
+        assert!(Layout::Windows.zip_suffix("x86_64", false).is_none());
+        assert!(Layout::Mac.zip_suffix("x86_64", false).is_none());
+        let version = Version::new(0, 1, 3);
+        assert_eq!(
+            Layout::Linux.launcher_entry(&version).as_deref(),
+            Some("OxiGram-0.1.3-linux-x86_64")
+        );
+        assert_eq!(
+            Layout::Windows.launcher_entry(&version).as_deref(),
+            Some("OxiGram-0.1.3-windows-x86_64.exe")
+        );
+    }
 
     #[test]
     fn a_portable_package_is_only_replaced_if_its_inventory_matches() {

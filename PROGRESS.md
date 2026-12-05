@@ -1,5 +1,17 @@
 # Progress
 
+## ZIP-only updates (2026-12-05)
+
+- The GitHub updater now selects the three public ZIP names: the Apple
+  silicon bundle and the Windows/Linux files for standalone installations.
+  It verifies the download before extraction, keeps the installation type
+  unchanged, and stages the replacement through the existing installer.
+- Checked source-level selection and extraction tests, including the three
+  published 0.1.3 ZIPs and rollback of a failed Linux launcher restart.
+  Full desktop update runs on native macOS and Windows are still pending.
+- Earlier releases cannot pick up this updater from a ZIP-only release.
+  Install the first build with this change manually.
+
 ## Windows release FFmpeg bindings (2026-12-02)
 
 - Windows packaging picked up FFmpeg 9.1 via vcpkg. The locked

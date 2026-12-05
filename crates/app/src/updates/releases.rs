@@ -158,7 +158,7 @@ fn download(url: &str, path: &Path, limit: u64, seconds: u64) -> anyhow::Result<
 mod tests {
     use super::*;
 
-    const SUFFIX: &str = "linux-x86_64.tar.gz";
+    const SUFFIX: &str = "linux-x86_64.zip";
 
     fn release(tag: &str, draft: bool, prerelease: bool) -> Release {
         let version = tag.strip_prefix('v').expect("test tag");
