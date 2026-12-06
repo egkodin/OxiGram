@@ -19,15 +19,17 @@ interaction patterns and aims to use less memory and start faster.
 
 [CI matrix](.github/workflows/ci.yml) · [Verification notes](PROGRESS.md)
 
-Get the current preview from [GitHub Releases](https://github.com/egkodin/OxiGram/releases).
+Get the current release from [GitHub Releases](https://github.com/egkodin/OxiGram/releases).
 Release executables include OxiGram's Telegram API configuration. Open the app
 and sign in with Telegram.
 
 Update-enabled packages check GitHub Releases about 20 seconds after launch
 and once a day while running. When an update is available, confirm
-**Update and Restart**. Standalone builds verify the new executable and replace
-the downloaded file in place. Keep the file in a folder you can write to.
-Linux uses the system `curl` command for HTTPS.
+**Update and Restart**. The updater verifies the release ZIP, then replaces
+the macOS app or the Windows/Linux executable in place. Keep the app in a
+folder you can write to. Linux uses system `curl` for HTTPS. If your installed
+version predates ZIP updates or uses a different package layout, install a
+ZIP-capable build manually once.
 Set `OXIGRAM_DISABLE_UPDATES=1` to turn off these checks.
 
 ## What you can try
@@ -108,21 +110,18 @@ Maintainers can select **Actions → CI → Run workflow** to build one
 executable per platform. CI loads the app's Telegram configuration from
 repository secrets and runs an offline launch check before uploading each file.
 
-| Platform | Release file |
-| --- | --- |
-| Linux x86-64 | `OxiGram-<version>-linux-x86_64` |
-| Windows x86-64 | `OxiGram-<version>-windows-x86_64.exe` |
-| macOS Apple silicon | `OxiGram-<version>-macos-arm64` |
+| Platform | GitHub release ZIP | Single top-level item |
+| --- | --- | --- |
+| Linux x86-64 | `OxiGram-<version>-linux-x86_64.zip` | `OxiGram-<version>-linux-x86_64` |
+| Windows x86-64 | `OxiGram-<version>-windows-x86_64.zip` | `OxiGram-<version>-windows-x86_64.exe` |
+| macOS Apple silicon | `OxiGram-<version>-macos-arm64-app.zip` | `OxiGram.app` |
 
-Attach the three executables directly to the GitHub release. Its tag must
-match the version in `Cargo.toml`, including any preview suffix. After download,
-macOS and Linux require `chmod +x` on the file. Run it from a terminal with
-`./` followed by its filename. macOS builds are ad-hoc signed.
-The executable unpacks bundled libraries to a private temporary folder
-and removes them when the app exits normally. The macOS payload uses
-the original OxiGram icon. Users moving from an earlier archive build
-can download the standalone executable from GitHub Releases and keep
-their existing OxiGram profile.
+Attach the three ZIPs to the release. Preserve executable permissions and
+use the signed `OxiGram.app` bundle from the macOS release build, not its
+outer launcher. The tag must match the version in `Cargo.toml`, including
+any preview suffix. macOS builds are ad-hoc signed. The Windows and Linux
+launchers unpack bundled libraries to a private temporary directory and
+remove them when the app exits normally.
 
 For a local build on the target OS, run `bash scripts/build-release.sh`.
 The script uses the existing git-ignored `.env` and writes the executable to

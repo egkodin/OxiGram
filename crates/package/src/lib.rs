@@ -61,6 +61,28 @@ pub fn unpack(
     Ok(())
 }
 
+/// Extracts the sole named launcher from a release ZIP to a fixed staging path.
+/// The destination never comes from the archive and is created without overwriting.
+pub fn unpack_launcher(
+    archive: impl io::Read + io::Seek,
+    expected_name: &str,
+    output: &Path,
+) -> anyhow::Result<()> {
+    let mut zip = zip::ZipArchive::new(archive).context("reading launcher ZIP")?;
+    ensure!(zip.len() == 1, "expected exactly one launcher ZIP entry");
+    let mut entry = zip.by_index(0)?;
+    let mode = entry.unix_mode().unwrap_or(0);
+    ensure!(
+        entry.name()? == expected_name
+            && entry.is_file()
+            && matches!(mode & 0o170_000, 0 | 0o100_000)
+            && (1..=MAX_EXPANDED).contains(&entry.size()),
+        "invalid launcher ZIP entry"
+    );
+    let mut remaining = MAX_EXPANDED;
+    write_file(output, &mut entry, 0o755, &mut remaining)
+}
+
 fn safe_path(base: &Path, root: &str, name: &Path) -> anyhow::Result<PathBuf> {
     let mut parts = name.components();
     ensure!(
@@ -192,6 +214,45 @@ mod tests {
         tar.into_inner().unwrap().finish().unwrap();
         unpack(File::open(&input).unwrap(), &output, "OxiGram", false).unwrap();
         assert_eq!(fs::read(output.join(name)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn extracts_only_the_named_launcher_and_sets_execute_permissions() {
+        use std::io::{Cursor, Write as _};
+
+        fn archive(entries: &[&str]) -> Cursor<Vec<u8>> {
+            let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for name in entries {
+                writer
+                    .start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(b"launcher").unwrap();
+            }
+            writer.finish().unwrap()
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let name = "OxiGram-0.1.3-linux-x86_64";
+        let target = temp.path().join("incoming");
+        for bad in [
+            &["../OxiGram-0.1.3-linux-x86_64"][..],
+            &["wrong"],
+            &[name, "extra"],
+        ] {
+            assert!(unpack_launcher(archive(bad), name, &target).is_err());
+            assert!(!target.exists());
+        }
+        unpack_launcher(archive(&[name]), name, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"launcher");
+        assert!(unpack_launcher(archive(&[name]), name, &target).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                fs::metadata(target).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
     }
 
     #[test]

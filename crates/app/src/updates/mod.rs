@@ -31,11 +31,13 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
         let Some(package) = background.spawn(async { install::Package::current() }).await else {
             return;
         };
+        let Some(suffix) = package.suffix() else {
+            return;
+        };
         let mut offered = None;
         loop {
-            let suffix = package.suffix();
             let version = package.version.clone();
-            let found = background.spawn(async move { releases::check(&suffix, &version) }).await;
+            let found = background.spawn(async move { releases::check(suffix, &version) }).await;
             match found {
                 Ok(Some(update)) if offered.as_ref() != Some(&update.version) => {
                     offered = Some(update.version.clone());
