@@ -13,6 +13,14 @@
 - Use the existing UI components, theme tokens, and localization. Preserve the current appearance and behavior unless the task changes them. Use the project generators for schema, style, and localization outputs.
 - Keep shared code portable across Linux, Windows, and macOS. Isolate platform-specific code and verify it with the corresponding build configuration.
 
+## Architecture (deslop)
+
+- `module-cycle` and `tangle` — Trace the callers and choose the owner and layer for each responsibility. Dependencies flow from UI and controllers toward domain rules and data. A controller coordinates sibling features through typed actions, callbacks, or events.
+- `field-leak` and `shallow-module` — Review related fields and functions together and group how callers use them. Keep state and its invariants with one owner. Expose read-only queries and operations that represent what callers need to do.
+- `wide-directory` and `long-file` — Split along responsibilities that can be understood independently. For generated code, improve the generator or data layout and regenerate.
+- Fix the ownership, dependency, or responsibility behind each finding. Keep lint thresholds and allowlists unchanged. For major boundary changes, record the before/after dependency diagram in [PROGRESS.md](PROGRESS.md#architecture-audit-2026-11-30-to-2026-12-02).
+- After changing module boundaries or shared interfaces, run `deslop-please --json` from the workspace root if available. Expect zero findings. Use `--target <triple>` and the relevant feature flags when the changed code differs by configuration. Without the tool, check the affected dependencies and interfaces manually and report that scope.
+
 ## Verify and hand off
 
 - Reproduce bugs with an offline fixture where practical. Test the affected entry point and add a regression test when existing coverage would miss the failure. Use a live Telegram account only with explicit authorization.
