@@ -1,5 +1,20 @@
 # Progress
 
+## Call history (2026-12-06)
+
+- Calls opens a peer list with avatars, call direction, local timestamps
+  and duration for individual calls. Adjacent calls from the same chat
+  group by local day, direction and call type, including across page
+  boundaries. Rows open the most recent call message in the group.
+- The list renders visible rows, requests the next page when scrolled to
+  the end and shows Retry after a failed request. Up and Down select a
+  row, and Enter opens it.
+- Offline macOS snapshots verified the populated list, keyboard
+  highlighting, scrolling into the next page and the failed request
+  state. Strict Clippy passed, and 430 workspace library tests passed
+  with four opt-in probes ignored. Signed-in pagination is unverified.
+  Redial is pending calling support.
+
 ## Architecture audit (2026-11-30 to 2026-12-02)
 
 `deslop-please` 0.2.0 reported 78 findings at `401c835` and zero

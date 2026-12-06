@@ -556,7 +556,7 @@ is the definition of done: oxigram is finished when every row is `done`, or
 | calls | Active call top bar, mute, devices menu | M12 | todo | |
 | calls | Screen sharing with source picker | M12 | todo | |
 | calls | Call rating after the call | M12 | todo | |
-| calls | Recent calls list | M12 | in progress | Calls opens from the main menu and pages through TDLib call messages. Rows show the call type, local date and duration and open the original message. Signed-in pagination remains unverified. |
+| calls | Recent calls list | M12 | in progress | Calls opens from the main menu with avatars, direction arrows and local dates. Adjacent calls of the same type from one chat group by day. Scrolling loads older calls, and a row opens the most recent original message in that group. Offline macOS snapshots cover the populated, scrolled and error states. Signed-in pagination and redial remain unverified. |
 | group-calls | Video chats in groups and channels: join, leave, mute, raise hand | M12 | todo | |
 | group-calls | Members list with speaking indicators and volume per member | M12 | todo | |
 | group-calls | Video grid and screen sharing in group calls | M12 | todo | |
