@@ -39,7 +39,14 @@ struct Desktop {
 impl Global for Desktop {}
 
 pub(crate) fn init(cx: &mut App, content: Content) -> anyhow::Result<()> {
-    init_window(cx, content)?;
+    init_window(cx, content, |cx| {
+        // AppKit can leave the app active after closing the last window.
+        // Hide it so native background alerts can present.
+        #[cfg(target_os = "macos")]
+        cx.hide();
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
+    })?;
     let (events, mut receiver) = futures::channel::mpsc::unbounded();
     tray::start(cx, events);
     cx.spawn(async move |cx| {
@@ -56,7 +63,7 @@ pub(crate) fn init(cx: &mut App, content: Content) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn init_window(cx: &mut App, content: Content) -> anyhow::Result<()> {
+fn init_window(cx: &mut App, content: Content, on_background: fn(&mut App)) -> anyhow::Result<()> {
     features::title_bar::enable(cx);
     cx.set_global(Desktop {
         content,
@@ -65,7 +72,7 @@ fn init_window(cx: &mut App, content: Content) -> anyhow::Result<()> {
         tray_available: false,
         _tray: None,
     });
-    cx.on_window_closed(|cx, id| {
+    cx.on_window_closed(move |cx, id| {
         let desktop = cx.global_mut::<Desktop>();
         if desktop
             .window
@@ -73,12 +80,11 @@ fn init_window(cx: &mut App, content: Content) -> anyhow::Result<()> {
         {
             desktop.window = None;
             cx.defer(features::release_closed_window_caches);
-            // Clicking the red close button leaves an AppKit app active even
-            // with no windows. Hide it so native background alerts can present.
-            #[cfg(target_os = "macos")]
-            if !shutdown::is_quitting(cx) {
-                cx.defer(|cx| cx.hide());
-            }
+            cx.defer(move |cx| {
+                if cx.global::<Desktop>().window.is_none() && !shutdown::is_quitting(cx) {
+                    on_background(cx);
+                }
+            });
         }
     })
     .detach();
@@ -230,13 +236,21 @@ mod tests {
 
     use super::*;
 
+    struct BackgroundTransitions(usize);
+    impl Global for BackgroundTransitions {}
+
     fn start(cx: &TestAppContext, tray_available: bool) -> AnyWindowHandle {
         cx.update(|cx| {
             cx.set_quit_mode(QuitMode::Explicit);
             ui::init(cx).expect("initialize test UI");
             features::init(cx);
             shutdown::init(cx, None);
-            init_window(cx, Content::Notice("Offline fixture".into())).expect("open fixture");
+            cx.set_global(BackgroundTransitions(0));
+            // The test platform does not implement native AppKit hide.
+            init_window(cx, Content::Notice("Offline fixture".into()), |cx| {
+                cx.global_mut::<BackgroundTransitions>().0 += 1;
+            })
+            .expect("open fixture");
             set_tray_available(cx, tray_available);
             cx.global::<Desktop>().window.expect("main window")
         })
@@ -252,6 +266,7 @@ mod tests {
         cx.update(|cx| {
             assert!(cx.windows().is_empty());
             assert!(!shutdown::is_quitting(cx));
+            assert_eq!(cx.global::<BackgroundTransitions>().0, 1);
             assert!(cx.global::<Desktop>().window.is_none());
             show(cx);
             assert_eq!(cx.windows().len(), 1);
@@ -273,5 +288,6 @@ mod tests {
         });
         assert!(did_minimize);
         assert_eq!(cx.windows().len(), 1);
+        cx.update(|cx| assert_eq!(cx.global::<BackgroundTransitions>().0, 0));
     }
 }
