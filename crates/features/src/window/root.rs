@@ -37,6 +37,7 @@ pub struct Root {
     _switched: Subscription,
     /// Night mode follows the system's appearance.
     _appearance: Subscription,
+    _closed: Subscription,
     /// The shown account's.
     _subscriptions: Vec<Subscription>,
 }
@@ -82,6 +83,14 @@ impl Root {
                 crate::lottie::set_window_visible(visibility.is_visible(), cx);
             })
             .detach();
+        // A native close may destroy the window without a visibility update.
+        let window_id = window.window_handle().window_id();
+        let closed = cx.on_window_closed(move |cx, id| {
+            if id == window_id {
+                crate::lottie::set_window_visible(false, cx);
+            }
+        });
+        crate::lottie::set_window_visible(window.is_visible(), cx);
         let mut this = Self {
             shared,
             screen: Screen::Blank,
@@ -89,6 +98,7 @@ impl Root {
             shown_terms: None,
             _switched: switched,
             _appearance: appearance,
+            _closed: closed,
             _subscriptions: Vec::new(),
         };
         this.show_account(store, window, cx);

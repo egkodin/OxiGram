@@ -134,6 +134,12 @@ struct IconCache {
 
 impl Global for IconCache {}
 
+pub(super) fn release_window_cache(cx: &mut App) {
+    if cx.has_global::<IconCache>() {
+        drop(cx.remove_global::<IconCache>());
+    }
+}
+
 impl IconCache {
     fn image(&mut self, part: &MonoIcon, scale: u8, color: Color) -> Option<Arc<RenderImage>> {
         self.images

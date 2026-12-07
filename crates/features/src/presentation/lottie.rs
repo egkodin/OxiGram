@@ -290,6 +290,7 @@ impl Player {
 /// Every player, with the renderer thread behind them.
 pub(crate) struct Players {
     renderer: Option<Renderer>,
+    renderer_attempted: bool,
     players: HashMap<Key, Player>,
     cached_bytes: usize,
     is_window_visible: bool,
@@ -331,11 +332,9 @@ pub(crate) fn players(cx: &mut App) -> Entity<Players> {
     if let Some(shared) = cx.try_global::<Shared>() {
         return shared.0.clone();
     }
-    let renderer = Renderer::spawn()
-        .inspect_err(|error| tracing::warn!(%error, "the Lottie thread did not start"))
-        .ok();
     let entity = cx.new(|_| Players {
-        renderer,
+        renderer: None,
+        renderer_attempted: false,
         players: HashMap::new(),
         cached_bytes: 0,
         is_window_visible: true,
@@ -391,8 +390,17 @@ pub(crate) fn set_window_visible(is_visible: bool, cx: &mut App) {
         players.last_tick = Instant::now();
         if is_visible {
             cx.notify();
+        } else {
+            players.tick = None;
         }
     });
+}
+
+/// Drops the players, frame buffers and renderer when the last window is gone.
+pub(crate) fn release_window_cache(cx: &mut App) {
+    if cx.has_global::<Shared>() {
+        drop(cx.remove_global::<Shared>());
+    }
 }
 
 /// Frees the frames players no longer show from the window's atlas.
@@ -427,6 +435,12 @@ impl Players {
     }
 
     fn open(&mut self, key: Key, cx: &mut Context<Self>) {
+        if !self.renderer_attempted {
+            self.renderer_attempted = true;
+            self.renderer = Renderer::spawn()
+                .inspect_err(|error| tracing::warn!(%error, "the Lottie thread did not start"))
+                .ok();
+        }
         let Some(renderer) = self.renderer.clone() else {
             self.fail(&key);
             return;

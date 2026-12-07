@@ -1,5 +1,41 @@
 # Progress
 
+## OxiGram 0.1.7
+
+- Includes the background, notification and performance changes below.
+- Updated `serde_json` to 1.0.157 before packaging (RUSTSEC-2026-0649 and
+  RUSTSEC-2026-0650). The unrelated `chrono` maintenance advisory remains.
+
+## Background resource reduction (2026-12-07)
+
+- Free closed-window render caches without stopping Telegram or local audio.
+  Presence and buffer waits are driven by deadlines/events rather than polling.
+- Bound long local voice playback; the 12-minute offline test and avatar cache
+  fixture are documented in [Performance and memory](docs/perf.md).
+- Signed-in native RSS and CPU are still unmeasured for this candidate; no
+  claim that the 100 MB target is met.
+
+## Background mode and notification cleanup (2026-12-07)
+
+- Close the window without closing the Telegram clients. The native tray/menu
+  bar menu restores the window or explicitly quits. On Linux without a
+  StatusNotifierItem host, minimize instead of leaving no way back.
+- Keep desktop notification delivery and dismissal independent of the window:
+  TDLib read and group updates remove the matching system notifications while
+  leaving unrelated notifications alone. Do not mark messages in an inactive
+  window as seen.
+- Keep release update checks alive when the window closes; an update prompt waits
+  for a visible, active window. No release or version change.
+- Linux: 97 app/model tests passed, including close/reopen, the no-tray
+  fallback, and targeted notification withdrawal. Strict Clippy passed for
+  the app and its test targets. The native tray and notification adapters
+  passed isolated cross-target Clippy for Windows x64 and macOS arm64.
+  Live Telegram delivery and native desktop behavior still need verification.
+- `cargo deny` found the same advisories as the unchanged v0.1.6 lockfile:
+  unmaintained `chrono` and two `serde_json` advisories (RUSTSEC-2026-0649
+  and RUSTSEC-2026-0650). Licenses, bans and sources passed.
+
+
 ## Offline CPU and memory audit (2026-12-06)
 
 - Share trimmed voice PCM without copying the whole buffer into a second

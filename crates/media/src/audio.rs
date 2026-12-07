@@ -24,8 +24,6 @@ use crate::{MAX_SPEED, MIN_SPEED};
 
 /// Decoded sound kept ahead of the output.
 const AHEAD: Duration = Duration::from_millis(500);
-/// How often a waiting decoder looks for a seek or the end.
-const POLL: Duration = Duration::from_millis(20);
 /// The silent output's format, and its step.
 const SILENT_RATE: u32 = 48_000;
 const SILENT_CHANNELS: u16 = 2;
@@ -271,6 +269,9 @@ impl AudioPlayer {
 
     /// Plays on from `to`; the decoder starts over there.
     pub fn seek(&self, to: Duration) {
+        // Change the wait predicate under the buffer mutex so a sleeping
+        // decoder cannot miss the notification between checking and parking.
+        let _buffer = self.shared.buffer();
         *self.shared.seek.lock().expect("audio seek lock poisoned") = Some(to);
         self.shared.space.notify_all();
     }
@@ -282,8 +283,11 @@ fn gain(percent: u8) -> f32 {
 
 impl Drop for AudioPlayer {
     fn drop(&mut self) {
-        self.shared.is_closed.store(true, Ordering::Relaxed);
-        self.shared.space.notify_all();
+        {
+            let _buffer = self.shared.buffer();
+            self.shared.is_closed.store(true, Ordering::Relaxed);
+            self.shared.space.notify_all();
+        }
         if let Some(signal) = &self.signal {
             signal.close();
         }
@@ -469,14 +473,14 @@ impl Source {
             }
             buffer = shared
                 .space
-                .wait_timeout(buffer, POLL)
-                .expect("audio buffer lock poisoned")
-                .0;
+                .wait(buffer)
+                .expect("audio buffer lock poisoned");
         }
     }
 
     fn seek_if_asked(&mut self, shared: &Shared) -> Result<(), ffmpeg::Error> {
-        let Some(to) = shared.seek.lock().expect("audio seek lock poisoned").take() else {
+        let request = shared.seek.lock().expect("audio seek lock poisoned").take();
+        let Some(to) = request else {
             return Ok(());
         };
         let micros = i64::try_from(to.as_micros()).unwrap_or(i64::MAX);
@@ -592,9 +596,8 @@ fn push(shared: &Shared, samples: &[f32]) {
         }
         buffer = shared
             .space
-            .wait_timeout(buffer, POLL)
-            .expect("audio buffer lock poisoned")
-            .0;
+            .wait(buffer)
+            .expect("audio buffer lock poisoned");
     }
     buffer.extend(samples);
 }
@@ -698,6 +701,34 @@ mod tests {
         player.set_speed(2.0);
         player.shared.pull(&mut output);
         assert_eq!(player.position(), Duration::from_millis(600));
+    }
+
+    #[test]
+    #[ignore = "offline benchmark; set OXIGRAM_LONG_OPUS to a synthetic clip"]
+    fn offline_long_opus_buffered_playback() {
+        let path = std::env::var_os("OXIGRAM_LONG_OPUS").expect("path to the Ogg Opus fixture");
+        crate::silence_output();
+        let player = AudioPlayer::open(Path::new(&path), Duration::ZERO, 100)
+            .expect("stream the local Opus fixture");
+        let duration = player.duration();
+        assert!(duration > Duration::from_secs(60));
+        wait_until("first audio", || player.position() > Duration::ZERO);
+        player.pause();
+        thread::sleep(Duration::from_millis(60));
+        let paused_at = player.position();
+        thread::sleep(Duration::from_millis(240));
+        assert_eq!(player.position(), paused_at);
+        let capacity = player.shared.buffer().capacity() * std::mem::size_of::<f32>();
+        assert!(capacity < 1_000_000, "{capacity} bytes");
+        player.set_speed(2.0);
+        player.seek(duration - Duration::from_secs(1));
+        player.resume();
+        wait_until("seek near end", || {
+            player.position() >= duration - Duration::from_secs(2)
+        });
+        wait_until("decoder EOF", || player.is_finished());
+        assert!(player.reached_end());
+        eprintln!("long Opus: decoded PCM queue capacity {capacity} bytes");
     }
 
     #[test]

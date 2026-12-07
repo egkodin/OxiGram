@@ -60,6 +60,7 @@ impl State {
                 }
                 self.chats.apply(change);
             }
+            Event::DesktopNotifications(_) | Event::DesktopReactionSettings(_) => {}
             Event::Downloads(change) => self.downloads.apply(change),
             Event::UnreadMessages(unread) => self.unread_messages = unread,
             Event::Messages(change) => {

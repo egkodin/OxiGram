@@ -15,6 +15,9 @@ impl HistoryView {
     /// Reports the items now in view that were not reported yet; nothing
     /// is sent with `Views::Withhold`.
     pub(super) fn view_visible(&mut self, cx: &mut Context<Self>) {
+        if self.section != super::pinned_section::Section::Chat {
+            return;
+        }
         let top = self.list.logical_scroll_top().item_ix;
         let ids: Vec<MessageId> = (top..self.shown.len().min(top + MAX_IN_VIEW))
             .take_while(|&index| self.list.item_is_below_viewport(index) == Some(false))

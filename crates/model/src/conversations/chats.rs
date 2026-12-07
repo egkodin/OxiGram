@@ -71,6 +71,17 @@ pub enum Change {
         chat: ChatId,
         count: i32,
     },
+    MentionRead {
+        chat: ChatId,
+        message: MessageId,
+        count: i32,
+    },
+    MessageReactions {
+        chat: ChatId,
+        message: MessageId,
+        unread: Vec<Sender>,
+        count: i32,
+    },
     Reactions {
         chat: ChatId,
         count: i32,
@@ -493,10 +504,10 @@ impl Chats {
             Change::ReadOutbox { chat, last_read } => {
                 self.update(chat, |chat| chat.last_read_outbox = last_read);
             }
-            Change::Mentions { chat, count } => {
+            Change::Mentions { chat, count } | Change::MentionRead { chat, count, .. } => {
                 self.update(chat, |chat| chat.unread_mentions = count);
             }
-            Change::Reactions { chat, count } => {
+            Change::Reactions { chat, count } | Change::MessageReactions { chat, count, .. } => {
                 self.update(chat, |chat| chat.unread_reactions = count);
             }
             Change::MarkedAsUnread { chat, is_marked } => {
@@ -686,6 +697,21 @@ impl Change {
             Update::ChatReadOutbox(update) => Self::ReadOutbox {
                 chat: ChatId(update.chat_id),
                 last_read: MessageId(update.last_read_outbox_message_id),
+            },
+            Update::MessageMentionRead(update) => Self::MentionRead {
+                chat: ChatId(update.chat_id),
+                message: MessageId(update.message_id),
+                count: update.unread_mention_count,
+            },
+            Update::MessageUnreadReactions(update) => Self::MessageReactions {
+                chat: ChatId(update.chat_id),
+                message: MessageId(update.message_id),
+                unread: update
+                    .unread_reactions
+                    .into_iter()
+                    .map(|reaction| Sender::from(*reaction.sender_id))
+                    .collect(),
+                count: update.unread_reaction_count,
             },
             Update::ChatUnreadMentionCount(update) => Self::Mentions {
                 chat: ChatId(update.chat_id),

@@ -62,6 +62,16 @@ pub fn init(cx: &mut App) {
     main_view::bind_keys(cx);
 }
 
+/// Releases render history after the last window and its GPU atlas are gone.
+/// Account state, network connections and active audio are not render caches.
+pub fn release_closed_window_caches(cx: &mut App) {
+    if cx.windows().is_empty() {
+        history::release_window_caches(cx);
+        lottie::release_window_cache(cx);
+        ui::release_window_caches(cx);
+    }
+}
+
 /// A style length in window pixels.
 pub(crate) fn px_of(value: style::geometry::Px) -> Pixels {
     #[expect(clippy::cast_precision_loss, reason = "style sizes are small")]

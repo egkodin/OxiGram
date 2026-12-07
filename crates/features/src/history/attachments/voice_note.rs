@@ -31,7 +31,8 @@ impl HistoryView {
         };
         let file = self.store.read(cx).state().chats().current_file(&note.file);
         let playing = self.player.read(cx).sound_of(self.chat, message.id);
-        let can_stream = Playable::of(self.store.read(cx).session(), file).is_some();
+        let playable = Playable::of(self.store.read(cx).session(), file);
+        let can_stream = playable.is_some();
         let (thumb, status) = sound_status(file, playing, note.duration, can_stream, cx);
         let is_unheard = !message.is_outgoing && !note.is_listened;
         let shown = match playing {
@@ -54,7 +55,7 @@ impl HistoryView {
             })
         });
         let (id, file_id) = (message.id, file.id);
-        let playable = Playable::of(self.store.read(cx).session(), file);
+        let duration = note.duration;
         Some(FileRow {
             title: Title::Waveform(Waveform {
                 values: note.waveform.clone(),
@@ -73,7 +74,7 @@ impl HistoryView {
                             if is_unheard {
                                 this.mark_listened(id, cx);
                             }
-                            this.toggle_voice((id, origin), file.clone(), window, cx);
+                            this.toggle_voice((id, origin), file.clone(), duration, window, cx);
                         }
                     }
                 });
@@ -102,6 +103,7 @@ impl HistoryView {
         &mut self,
         (message, origin): (MessageId, Origin),
         file: Playable,
+        duration: i32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -111,6 +113,14 @@ impl HistoryView {
         self.player.update(cx, |player, cx| player.stop(cx));
         let track = origin.track(self.store.read(cx).state().chats(), cx);
         let playlist = self.voice_playlist(Some(message), cx);
+        if !(1..media::PREDECODE_VOICE_SECONDS).contains(&duration) {
+            if let Some(player) = self.stream(&file, 100) {
+                self.play(message, (track, playlist), Sound::Music(player), cx);
+            } else if let Some(path) = file.path() {
+                self.open_file(path, window, cx);
+            }
+            return;
+        }
         let Some(path) = file.path().map(Path::to_path_buf) else {
             if let Some(player) = self.stream(&file, 100) {
                 self.play(message, (track, playlist), Sound::Music(player), cx);

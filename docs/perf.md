@@ -1,5 +1,55 @@
 # Performance and memory
 
+## Background and long-voice follow-up (2026-12-07)
+
+Closing the last window now drops the history photo, rounded-avatar, icon,
+retired video-frame and animation caches. The Telegram clients and model
+stay alive for notifications. A completed decode from the old avatar cache
+cannot repopulate the new cache if the user reopens the window in the meantime.
+Subscribing to animation updates no longer starts a render thread before the
+first requested animation.
+
+The active-window presence check now waits for one idle deadline rather than
+polling every five seconds. The buffered audio decoder waits for output space,
+a seek or shutdown instead of polling every 20 ms while its buffer is full or
+it has reached EOF. These are removed timer paths, not app-wide CPU measurements.
+
+Local voices of at least one minute now use the same bounded decoder as
+downloading voices. Short-voice predecode also has a sample limit so it can
+fall back to the buffered decoder if Telegram's duration is incorrect.
+
+| Offline Linux debug workload | Before | After |
+| --- | ---: | ---: |
+| 12-minute mono Opus: median test-process peak RSS | 86,372 KiB | 21,384 KiB |
+| Avatar cache workload: median process RSS before and after releasing it | 31,664 KiB | 19,892 KiB |
+
+The voice comparison used three fresh processes per path and Linux wait4.
+The baseline decodes the complete voice and holds 69,120,000 PCM bytes. The
+candidate checks playback on the silent clock, pause, 2× speed, a seek near
+the end and normal EOF. Its sampled output queue was at most 331,776 bytes
+across the three runs; this excludes FFmpeg and other process allocations.
+The avatar workload uses 2,000 distinct 160 × 160 synthetic avatars and
+drops 23,961,600 retained pixel bytes. Its Linux RSS was sampled within the
+same process with /proc/self/status, three times in fresh processes. Allocator
+retention explains why RSS need not fall by the full pixel payload.
+
+Generate a reproducible 12-minute fixture:
+```sh
+ffmpeg -nostdin -f lavfi -i sine=frequency=440:sample_rate=48000:duration=720 \
+  -ac 1 -c:a libopus -b:a 32k /tmp/oxigram-long-voice.ogg
+OXIGRAM_LONG_OPUS=/tmp/oxigram-long-voice.ogg cargo test --locked -p media \
+  offline_long_opus -- --ignored --nocapture --test-threads=1
+cargo test --locked -p ui offline_userpic_cache_workload -- --ignored --nocapture
+```
+
+These fixtures do not establish the 100 MB idle target. Verify on a packaged
+native build with a disposable signed-in profile. Use the same OS, account,
+window size, display setup, and workload as the baseline. Record separately:
+cold sign-in screen, 50 seconds on the idle signed-in chat list, and 50 seconds
+with the window closed to the tray after scrolling photo history. Sample
+current process RSS and use the difference in cumulative process CPU time
+over each interval. Do not equate the active-video peak with idle RSS.
+
 ## OxiGram 0.1.5 offline audit (2026-12-06)
 
 Linux x86_64, synthetic inputs only. In seven alternating runs of

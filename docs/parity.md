@@ -420,7 +420,7 @@ is the definition of done: oxigram is finished when every row is `done`, or
 | settings | Power saving and animation toggles | M8 | in progress | snapshots 336-337: "Battery and Animations" opens "Power Usage" (`PowerSavingBox`): tdesktop's groups (Animated Stickers, Animated Emoji, Animations in Chats with their items, Animations in Calls, Interface animations) with toggles; a group's toggle sets all of it, its row opens the items as checkboxes; Save keeps them in settings.json in tdesktop's bits (unit test `cargo test -p features power_saving`); "Interface animations" off ends `ui::anim` animations (boxes, the message menu's 150 ms fade, the pull card) and ripples at once; "Autoplay in chat" (stickers) off shows TGS and video stickers' first frame and no Premium effect; "Animated emoji" in chat off shows animated and custom emoji's first frame; "Reactions" off stops the strip's appear and the added reaction's animations; the soak's last phase turns all off (docs/perf.md); not verified live yet (live test 43); panel stickers and emoji, wallpapers, spoilers, effects and calls have nothing animating in oxigram yet; no "Save Power on Low Battery" (macOS low power state not read); no bold count label or arrow |
 | settings | System window frame option | M7 | todo | |
 | settings | Title bar in the theme's colors (macOS) | M8 | in progress | 2026-11-06 owner report: the window border did not match the client. The native title is hidden (`appears_transparent`) and OxiGram draws a 28 px bar in `titleBgActive`/`titleBg` with `titleFgActive`/`titleFg` and the `titleShadow` line, bold 13 px title, drag to move, double click to zoom, recolored when the window activates; only in the real app (snapshots keep their layout); not verified live; Windows and Linux keep the system frame |
-| settings | Tray, launch at startup, start minimized, close to tray | M7 | todo | |
+| settings | Tray, launch at startup, start minimized, close to tray | M7 | in progress | Closing keeps the app running when the tray is available; otherwise the window minimizes. No startup or start-minimized settings. |
 | settings | Calls settings: devices, peer-to-peer, accept calls on this device | M12 | in progress | snapshot 335: "Speakers and Camera" with "Output device" and "Input device" (the chosen name or "Default") that open tdesktop's chooser (Default and the system's devices from cpal, a radio applies at once, OK closes); the choice is saved in settings.json and voice messages, music and video sound play through it, voice messages record from the chosen microphone (both fall back to the system's when it is unplugged); "Accept calls on this device" reads and sets this session's `can_accept_calls` (`toggleSessionCanAcceptCalls`); "Open system sound preferences" opens macOS Sound settings; not verified live yet (live test 42); no microphone level test, separate call devices or camera section until calls (M12); peer-to-peer is in Privacy and Security |
 | settings | Keyboard shortcuts page | M8 | todo | |
 | settings | Experimental settings | M14 | todo | |
@@ -463,11 +463,11 @@ is the definition of done: oxigram is finished when every row is `done`, or
 
 | Area | Feature | Milestone | Status | Verified |
 |---|---|---|---|---|
-| notifications | Native notifications on macOS, Windows and Linux | M7 | todo | |
+| notifications | Native notifications on macOS, Windows and Linux | M7 | in progress | Native desktop banners for messages, mentions and reactions; TDLib removal and read updates dismiss matching notifications. Live verification with a signed-in client remains open. |
 | notifications | Quick reply and mark as read from a notification | M7 | todo | |
 | notifications | Built-in notification popups (position, count) as an alternative | M7 | todo | |
 | notifications | Grouping, sound, do-not-disturb and focus handling | M7 | todo | |
-| platform | Tray icon with menu and unread count | M7 | todo | |
+| platform | Tray icon with menu and unread count | M7 | in progress | Open and Quit use the macOS menu bar, Windows notification area, or a Linux StatusNotifierItem host. No unread count on the tray icon. |
 | platform | Dock / taskbar unread badge | M7 | todo | |
 | platform | macOS Dock menu and global menu bar | M7 | todo | |
 | platform | macOS Touch Bar | M7 | todo | |

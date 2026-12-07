@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{App, Global, RenderImage};
@@ -81,6 +82,7 @@ struct Loaded {
 }
 
 struct RoundImages {
+    generation: u64,
     entries: HashMap<Key, Entry>,
     clock: Cell<u64>,
     capacity: usize,
@@ -95,9 +97,17 @@ impl Default for RoundImages {
 
 impl Global for RoundImages {}
 
+pub(super) fn release_window_cache(cx: &mut App) {
+    if cx.has_global::<RoundImages>() {
+        drop(cx.remove_global::<RoundImages>());
+    }
+}
+
 impl RoundImages {
     fn with_capacity(capacity: usize) -> Self {
+        static GENERATIONS: AtomicU64 = AtomicU64::new(0);
         Self {
+            generation: GENERATIONS.fetch_add(1, Ordering::Relaxed),
             entries: HashMap::new(),
             clock: Cell::new(0),
             capacity,
@@ -175,6 +185,21 @@ impl RoundImages {
         self.evict(now, PIXEL_BUDGET, &mut free);
     }
 
+    fn finish_if_current(
+        &mut self,
+        generation: u64,
+        key: Key,
+        loaded: Loaded,
+        now: Instant,
+        free: impl FnMut(Arc<RenderImage>),
+    ) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        self.finish(key, loaded, now, free);
+        true
+    }
+
     fn evict(&mut self, now: Instant, budget: usize, mut free: impl FnMut(Arc<RenderImage>)) {
         while self.entries.len() > self.capacity || self.pixel_bytes > budget {
             let over_capacity = self.entries.len() > self.capacity;
@@ -219,8 +244,9 @@ pub(crate) fn round_file(path: &Path, side: u32, cx: &mut App) -> Option<Arc<Ren
         Lookup::Wait => return None,
         Lookup::Start { wait } => wait,
     };
-    cx.default_global::<RoundImages>()
-        .start(key.clone(), wait, now);
+    let cache = cx.default_global::<RoundImages>();
+    let generation = cache.generation;
+    cache.start(key.clone(), wait, now);
     let file = key.0.clone();
     let decode = cx
         .background_executor()
@@ -228,9 +254,21 @@ pub(crate) fn round_file(path: &Path, side: u32, cx: &mut App) -> Option<Arc<Ren
     cx.spawn(async move |cx| {
         let loaded = decode.await;
         cx.update(|cx| {
+            // Closing a window may discard this cache while a decode is in
+            // flight. The result belongs neither to a new cache nor a new window.
+            if !cx.has_global::<RoundImages>() {
+                return;
+            }
             let mut freed = Vec::new();
-            cx.default_global::<RoundImages>()
-                .finish(key, loaded, Instant::now(), |image| freed.push(image));
+            if !cx.global_mut::<RoundImages>().finish_if_current(
+                generation,
+                key,
+                loaded,
+                Instant::now(),
+                |image| freed.push(image),
+            ) {
+                return;
+            }
             for image in freed {
                 cx.drop_image(image, None);
             }
@@ -354,6 +392,49 @@ mod tests {
         );
         assert!(peak <= PIXEL_BUDGET);
         assert_eq!(cache.pixel_bytes, decoded_bytes(&cache));
+        #[cfg(target_os = "linux")]
+        {
+            fn rss_kib() -> u64 {
+                std::fs::read_to_string("/proc/self/status")
+                    .expect("Linux process status")
+                    .lines()
+                    .find_map(|line| line.strip_prefix("VmRSS:"))
+                    .and_then(|line| line.split_whitespace().next())
+                    .and_then(|number| number.parse().ok())
+                    .expect("resident memory in KiB")
+            }
+            let before = rss_kib();
+            drop(cache);
+            eprintln!(
+                "userpic fixture RSS before/after releasing cache: {before}/{} KiB",
+                rss_kib()
+            );
+        }
+    }
+
+    #[test]
+    fn closing_drops_owned_pixels_and_stale_decodes_cannot_refill_a_new_cache() {
+        let now = Instant::now();
+        let same = key("same-avatar");
+        let (old_image, stale) = (image(), image());
+        let mut old = RoundImages::default();
+        let generation = old.generation;
+        old.start(same.clone(), FIRST_RETRY, now);
+        old.finish(same.clone(), ready(&old_image), now, |_| {});
+        let weak = Arc::downgrade(&old_image);
+        drop(old_image);
+        assert!(weak.upgrade().is_some());
+        drop(old);
+        assert!(weak.upgrade().is_none());
+
+        let mut new = RoundImages::default();
+        new.start(same.clone(), FIRST_RETRY, now);
+        assert!(!new.finish_if_current(generation, same.clone(), ready(&stale), now, |_| {}));
+        assert!(matches!(new.lookup(&same, now), Lookup::Wait));
+        assert_eq!(new.pixel_bytes, 0);
+        let current = new.generation;
+        assert!(new.finish_if_current(current, same.clone(), ready(&stale), now, |_| {}));
+        assert!(matches!(new.lookup(&same, now), Lookup::Ready(_)));
     }
 
     fn decoded_bytes(cache: &RoundImages) -> usize {

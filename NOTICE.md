@@ -25,7 +25,7 @@ exception. The following material is derived from it:
 - the sign-in screens in `crates/features/src/intro/`, the box layer and the
   widgets in `crates/ui/`, which port the logic and layout of the tdesktop
   files named in their module comments;
-- the window size constants in `crates/app/src/main.rs`, from
+- the window size constants in `crates/app/src/desktop/mod.rs`, from
   `Telegram/SourceFiles/window/window.style`.
 
 Each derived file names its source path.

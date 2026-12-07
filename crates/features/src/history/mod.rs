@@ -36,6 +36,12 @@ use layout::pills;
 pub(crate) use media_view::{Entry as MediaEntry, Kind as MediaKind, open as open_media};
 use picture::cache as picture_cache;
 pub(crate) use picture_cache::init as init_picture_cache;
+
+pub(crate) fn release_window_caches(cx: &mut gpui::App) {
+    picture_cache::init(cx);
+    media_video::release_window_cache(cx);
+}
+
 use rows::content::{checklist, contact, poll, special};
 mod seen;
 mod spoiler;
@@ -56,9 +62,10 @@ use std::sync::Arc;
 use chrono::Local;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement,
-    Pixels, Point, Render, SharedString, Styled, Subscription, Window, div, list, px,
+    Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, DismissEvent, Entity,
+    EventEmitter, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ListAlignment,
+    ListState, ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Window,
+    div, list, px,
 };
 use model::history::Page;
 use model::message::{Content, Message, Service, Topic};
@@ -174,6 +181,8 @@ pub(crate) struct HistoryView {
     focus: FocusHandle,
     _subscription: Subscription,
     _player_subscription: Subscription,
+    _reaction_subscription: Subscription,
+    _activation_subscription: Subscription,
     _field_subscription: Subscription,
     _lottie_subscription: Subscription,
     motions: reaction_motion::Motions,
@@ -229,23 +238,45 @@ impl HistoryView {
             this.sync_draft(cx);
             this.take_forwarding(cx);
         });
+        let reaction_subscription = cx.subscribe(
+            &store,
+            |this, _, reaction: &crate::store::UnreadReaction, cx| {
+                if reaction.0 == this.chat {
+                    this.viewed.remove(&reaction.1);
+                    this.needs_preload_check = true;
+                    cx.notify();
+                }
+            },
+        );
+        let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.needs_preload_check = true;
+                cx.notify();
+            }
+        });
         let player = crate::player::Player::global(cx);
         let player_subscription = cx.observe(&player, |_, _, cx| cx.notify());
         let list = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
         let weak = cx.weak_entity();
+        let window_handle = window.window_handle();
         list.set_scroll_handler(move |_, _, cx| {
             // Deferred: the list calls this with its state borrowed, and
             // both steps read it.
             let weak = weak.clone();
             cx.defer(move |cx| {
                 // The view is gone once its chat closed; nothing to load then.
+                let active = cx
+                    .update_window(window_handle, |_, window, _| window.is_window_active())
+                    .unwrap_or_default();
                 let _ = weak.update(cx, |this, cx| {
                     this.preload(cx);
                     this.update_down_button(cx);
                     this.on_scroll_pins(cx);
                     this.on_scroll_date(cx);
                     this.view_ad(cx);
-                    this.view_visible(cx);
+                    if active {
+                        this.view_visible(cx);
+                    }
                 });
             });
         });
@@ -294,6 +325,8 @@ impl HistoryView {
             focus,
             _subscription: subscription,
             _player_subscription: player_subscription,
+            _reaction_subscription: reaction_subscription,
+            _activation_subscription: activation_subscription,
             _field_subscription: field_subscription,
             _lottie_subscription: crate::lottie::observe(cx),
             motions: reaction_motion::Motions::default(),
@@ -758,12 +791,15 @@ impl Render for HistoryView {
         if std::mem::take(&mut self.needs_preload_check) {
             // New items are measured only by this frame's layout.
             let weak = cx.weak_entity();
-            window.on_next_frame(move |_, cx| {
+            window.on_next_frame(move |window, cx| {
+                let active = window.is_window_active();
                 let _ = weak.update(cx, |this, cx| {
                     this.preload(cx);
                     this.update_pins(cx);
                     this.view_ad(cx);
-                    this.view_visible(cx);
+                    if active {
+                        this.view_visible(cx);
+                    }
                 });
             });
         }

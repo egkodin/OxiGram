@@ -1,8 +1,8 @@
 //! Quitting: every account's TDLib client closes its database before the
 //! process exits.
 //!
-//! oxigram's own ways out (the Quit menu item, its shortcut, closing the last
-//! window) hide the windows, send `close`, and quit once the update streams
+//! OxiGram's explicit Quit action and update restart close the windows,
+//! send `close`, and quit once the update streams
 //! end after `authorizationStateClosed`. When the OS ends the app instead (logout,
 //! the Dock's Quit), only gpui's `on_app_quit` hook runs, within gpui's 200 ms
 //! shutdown timeout. Either way the TDLib receive thread stops last: a thread
@@ -87,12 +87,6 @@ pub(crate) fn init(cx: &mut App, stopper: Option<tg::Stopper>) {
     cx.bind_keys([KeyBinding::new(QUIT_SHORTCUT, Quit, None)]);
     set_menus(cx);
     cx.observe_global::<features::Lang>(set_menus).detach();
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            quit(cx);
-        }
-    })
-    .detach();
     cx.on_app_quit(|cx| {
         let shutdown = cx.global::<Shutdown>();
         let stopper = shutdown.stopper.clone();

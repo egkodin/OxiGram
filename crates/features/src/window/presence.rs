@@ -16,8 +16,6 @@ use crate::store::Store;
 /// `Config::offlineIdleTimeout`'s default.
 // shortcut: the default, not the server's `offline_idle_timeout_ms`, and app input only (tdesktop also asks the OS for its last input); read both when they matter.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
-/// How often the idle time is checked.
-const CHECK_PERIOD: Duration = Duration::from_secs(5);
 
 pub(crate) struct Tracker {
     store: Entity<Store>,
@@ -26,7 +24,7 @@ pub(crate) struct Tracker {
     sent: Option<Presence>,
     _activation: Subscription,
     _release: Subscription,
-    _check: Task<()>,
+    idle_check: Option<Task<()>>,
 }
 
 impl Tracker {
@@ -37,16 +35,9 @@ impl Tracker {
             }
             this.refresh(window, cx);
         });
-        let release = cx.on_release(|this, cx| send(&this.store, Presence::Offline, cx));
-        let check = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(CHECK_PERIOD).await;
-                if this
-                    .update_in(cx, |this, window, cx| this.refresh(window, cx))
-                    .is_err()
-                {
-                    break;
-                }
+        let release = cx.on_release(|this, cx| {
+            if this.sent == Some(Presence::Online) {
+                send(&this.store, Presence::Offline, cx);
             }
         });
         let mut tracker = Self {
@@ -55,23 +46,43 @@ impl Tracker {
             sent: None,
             _activation: activation,
             _release: release,
-            _check: check,
+            idle_check: None,
         };
         tracker.refresh(window, cx);
         tracker
     }
 
     /// A key press, click or wheel in the window.
-    fn note_input(&mut self, window: &Window, cx: &mut App) {
+    fn note_input(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.last_input = Instant::now();
         self.refresh(window, cx);
     }
 
-    fn refresh(&mut self, window: &Window, cx: &mut App) {
-        let presence = presence(window.is_window_active(), self.last_input.elapsed());
-        if self.sent != Some(presence) {
-            self.sent = Some(presence);
-            send(&self.store, presence, cx);
+    fn refresh(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let delay = idle_deadline(window.is_window_active(), self.last_input.elapsed());
+        let next = if delay.is_some() {
+            Presence::Online
+        } else {
+            Presence::Offline
+        };
+        if self.sent != Some(next) {
+            self.sent = Some(next);
+            send(&self.store, next, cx);
+        }
+        let Some(delay) = delay else {
+            self.idle_check = None;
+            return;
+        };
+        // One deadline at a time. Input updates the timestamp, not the timer.
+        // On expiry, reschedule only if recent input extended the deadline.
+        if self.idle_check.is_none() {
+            self.idle_check = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.idle_check = None;
+                    this.refresh(window, cx);
+                });
+            }));
         }
     }
 }
@@ -108,12 +119,8 @@ fn note(tracker: &Entity<Tracker>, window: &Window, cx: &mut App) {
     tracker.update(cx, |tracker, cx| tracker.note_input(window, cx));
 }
 
-fn presence(is_active: bool, idle: Duration) -> Presence {
-    if is_active && idle < IDLE_TIMEOUT {
-        Presence::Online
-    } else {
-        Presence::Offline
-    }
+fn idle_deadline(is_active: bool, idle: Duration) -> Option<Duration> {
+    (is_active && idle < IDLE_TIMEOUT).then(|| IDLE_TIMEOUT - idle)
 }
 
 fn send(store: &Entity<Store>, presence: Presence, cx: &mut App) {
@@ -127,10 +134,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn online_only_while_active_and_used() {
+    fn schedules_only_until_active_window_becomes_idle() {
         let recent = Duration::from_secs(5);
-        assert_eq!(presence(true, recent), Presence::Online);
-        assert_eq!(presence(false, recent), Presence::Offline);
-        assert_eq!(presence(true, IDLE_TIMEOUT), Presence::Offline);
+        assert_eq!(idle_deadline(true, recent), Some(Duration::from_secs(25)));
+        assert_eq!(idle_deadline(false, recent), None);
+        assert_eq!(idle_deadline(true, IDLE_TIMEOUT), None);
+        assert_eq!(idle_deadline(true, Duration::MAX), None);
     }
 }

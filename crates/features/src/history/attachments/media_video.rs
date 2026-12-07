@@ -170,7 +170,9 @@ impl VideoPlayback {
             if let Some(link) = this.link.take() {
                 link.end();
             }
-            if let Some(image) = this.shown.take() {
+            if let Some(image) = this.shown.take()
+                && !cx.windows().is_empty()
+            {
                 cx.default_global::<Retired>().0.push(image);
             }
         })
@@ -646,6 +648,12 @@ fn sound(file: &Playable, start: Duration) -> Option<AudioPlayer> {
 }
 
 /// Frees the frames taken off screen from `window`'s atlas.
+pub(crate) fn release_window_cache(cx: &mut App) {
+    if cx.has_global::<Retired>() {
+        drop(cx.remove_global::<Retired>());
+    }
+}
+
 pub(in crate::history) fn drop_retired(window: &mut Window, cx: &mut App) {
     for image in std::mem::take(&mut cx.default_global::<Retired>().0) {
         if let Err(error) = window.drop_image(image) {

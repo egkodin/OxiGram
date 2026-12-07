@@ -58,6 +58,8 @@ pub enum Event {
     /// A change only open chats' histories show.
     Messages(history::Change),
     Downloads(downloads::Change),
+    DesktopNotifications(crate::notifications::DesktopGroup),
+    DesktopReactionSettings(crate::notifications::DesktopReactions),
     /// Unread messages in the main list (`updateUnreadMessageCount`).
     UnreadMessages(UnreadMessages),
 }
@@ -99,6 +101,10 @@ impl Event {
                     unmuted: update.unread_unmuted_count,
                 })
             }
+            Update::NotificationGroup(update) => Self::DesktopNotifications(update.into()),
+            Update::ReactionNotificationSettings(update) => {
+                Self::DesktopReactionSettings((*update.notification_settings).into())
+            }
             other => match Change::from_update(other) {
                 Ok(change) => Self::Chats(change),
                 Err(other) => match downloads::Change::from_update(other) {
@@ -116,6 +122,51 @@ mod tests {
 
     fn event(json: &str) -> Option<Event> {
         Event::from_update(serde_json::from_str(json).expect("fixture is a valid update"))
+    }
+
+    #[test]
+    fn converts_desktop_group_removals_and_message_read_acknowledgements() {
+        let group = event(
+            r#"{
+            "@type": "updateNotificationGroup",
+            "notification_group_id": 21,
+            "type": {"@type": "notificationGroupTypeMentions"},
+            "chat_id": 45,
+            "notification_settings_chat_id": 45,
+            "notification_sound_id": "0",
+            "total_count": 1,
+            "added_notifications": [],
+            "removed_notification_ids": [71]
+        }"#,
+        );
+        assert!(matches!(group, Some(Event::DesktopNotifications(group))
+            if group.id == 21 && group.chat == crate::ChatId(45) && group.mentions
+                && group.removed == [71] && !group.is_empty));
+        let mention = event(
+            r#"{
+            "@type": "updateMessageMentionRead", "chat_id": 45, "message_id": 120,
+            "unread_mention_count": 2
+        }"#,
+        );
+        assert!(matches!(
+            mention,
+            Some(Event::Chats(Change::MentionRead {
+                chat: crate::ChatId(45),
+                message: crate::MessageId(120),
+                count: 2,
+            }))
+        ));
+        let reaction = event(
+            r#"{
+            "@type": "updateMessageUnreadReactions", "chat_id": 45, "message_id": 121,
+            "unread_reactions": [], "unread_reaction_count": 1
+        }"#,
+        );
+        assert!(
+            matches!(reaction, Some(Event::Chats(Change::MessageReactions {
+            chat: crate::ChatId(45), message: crate::MessageId(121), count: 1, unread,
+        })) if unread.is_empty())
+        );
     }
 
     #[test]

@@ -10,9 +10,10 @@ use std::time::Duration;
 use gpui::{AnyWindowHandle, App, AsyncApp, PromptButton, PromptLevel};
 use i18n::key;
 
-use crate::shutdown;
+use crate::{desktop, shutdown};
 
 const FIRST_CHECK: Duration = Duration::from_secs(20);
+const HIDDEN_RETRY: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
@@ -22,9 +23,6 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
     ) {
         return;
     }
-    let Some(window) = cx.windows().into_iter().next() else {
-        return;
-    };
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         background.timer(FIRST_CHECK).await;
@@ -41,8 +39,16 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
             match found {
                 Ok(Some(update)) if offered.as_ref() != Some(&update.version) => {
                     offered = Some(update.version.clone());
-                    let Some(approved) = offer(window, cx, &update).await else {
-                        return;
+                    let (window, approved) = loop {
+                        let window = cx.update(desktop::visible_window);
+                        if let Some(window) = window
+                            && let Some(approved) = offer(window, cx, &update).await
+                        {
+                            break (window, approved);
+                        }
+                        // A closed window can be recreated hours later. Do not lose
+                        // the pending offer or cache a stale handle while waiting.
+                        background.timer(HIDDEN_RETRY).await;
                     };
                     if approved {
                         let local = package.clone();
@@ -51,7 +57,7 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
                         match background.spawn(async move { local.prepare(&update, profile.as_deref()) }).await {
                             Ok(prepared) => {
                                 let result = cx.update(|cx| {
-                                    if !shutdown::is_quitting(cx) && !cx.windows().is_empty() {
+                                    if !shutdown::is_quitting(cx) {
                                         prepared.launch()?;
                                         shutdown::quit(cx);
                                     }

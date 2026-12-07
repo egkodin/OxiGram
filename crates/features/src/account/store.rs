@@ -180,6 +180,11 @@ pub enum StoreEvent {
 
 impl EventEmitter<StoreEvent> for Store {}
 
+/// A previously viewed message can acquire an unread reaction later.
+#[derive(Debug)]
+pub(crate) struct UnreadReaction(pub ChatId, pub MessageId);
+impl EventEmitter<UnreadReaction> for Store {}
+
 impl Store {
     #[must_use]
     pub fn new(session: Session, environment: Environment) -> Self {
@@ -352,7 +357,19 @@ impl Store {
         if let Event::Chats(model::chats::Change::File(file)) = &event {
             crate::streaming::wake(self.session.client_id(), file.id);
         }
+        let reaction = match &event {
+            Event::Chats(model::chats::Change::MessageReactions {
+                chat,
+                message,
+                unread,
+                ..
+            }) if !unread.is_empty() => Some(UnreadReaction(*chat, *message)),
+            _ => None,
+        };
         self.state.apply(event);
+        if let Some(reaction) = reaction {
+            cx.emit(reaction);
+        }
         if let Some(was) = was {
             cx.emit(StoreEvent::AuthChanged { was });
         }

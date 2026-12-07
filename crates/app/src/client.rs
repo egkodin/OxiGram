@@ -12,7 +12,7 @@ use futures::StreamExt as _;
 use gpui::{App, AppContext as _, AsyncApp, Entity, WeakEntity};
 use model::{Event, Parameters, Session, auth};
 
-use crate::{paths, shutdown};
+use crate::{notifications::AccountNotifications, paths, shutdown};
 
 /// What every client of this run needs.
 struct Connection {
@@ -110,11 +110,28 @@ fn pump(
     cx.spawn(async move |cx| {
         let mut events = std::pin::pin!(model::events(updates));
         let mut was_signed_in = false;
+        let mut notifications = AccountNotifications::default();
         // Never log events: they carry message text.
         while let Some(event) = events.next().await {
             let is_waiting = matches!(event, Event::Auth(auth::State::WaitParameters));
             was_signed_in |= matches!(event, Event::Auth(auth::State::Ready));
-            client.store.update(cx, |store, cx| store.apply(event, cx));
+            cx.update(|cx| {
+                if notification_event(&event) {
+                    let settings = features::settings::notify(cx);
+                    let foreground = settings.desktop
+                        && cx.windows().into_iter().any(|handle| {
+                            cx.update_window(handle, |_, window, _| window.is_window_active())
+                                .unwrap_or_default()
+                        });
+                    notifications.update(
+                        &event,
+                        client.store.read(cx).state(),
+                        settings,
+                        foreground,
+                    );
+                }
+                client.store.update(cx, |store, cx| store.apply(event, cx));
+            });
             if is_waiting {
                 send_parameters(&client, cx);
             }
@@ -123,6 +140,28 @@ fn pump(
         cx.update(|cx| closed(&client, was_signed_in, cx));
     })
     .detach();
+}
+
+fn notification_event(event: &Event) -> bool {
+    use model::chats::Change;
+    matches!(
+        event,
+        Event::DesktopNotifications(_)
+            | Event::DesktopReactionSettings(_)
+            | Event::Auth(
+                auth::State::Ready
+                    | auth::State::LoggingOut
+                    | auth::State::Closing
+                    | auth::State::Closed
+            )
+            | Event::Chats(
+                Change::ReadInbox { .. }
+                    | Change::Mentions { .. }
+                    | Change::MentionRead { .. }
+                    | Change::MessageReactions { .. }
+                    | Change::Reactions { .. }
+            )
+    )
 }
 
 /// After a client's updates ended: an account given up before it signed in

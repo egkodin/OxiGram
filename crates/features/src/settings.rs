@@ -453,7 +453,8 @@ pub fn set_send_by(send_by: SendBy, cx: &mut App) {
     change(cx, |values| values.send_by = send_by);
 }
 
-pub(crate) fn notify(cx: &App) -> Notify {
+/// Settings shared by the UI and the system notification controller.
+pub fn notify(cx: &App) -> Notify {
     values(cx).map_or_else(Notify::default, |values| values.notify)
 }
 

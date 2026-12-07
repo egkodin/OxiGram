@@ -10,9 +10,10 @@ use crate::encode::RATE;
 
 /// Opus's largest frame: 120 ms at 48 kHz.
 const MAX_FRAME: usize = 5760;
-/// The longest voice decoded into memory: 100 minutes, the longest the app
-/// records. A longer file streams as music does.
-const MAX_SAMPLES: usize = 100 * 60 * RATE as usize;
+/// Maximum seconds of voice PCM ever decoded into memory. Longer clips
+/// use the bounded audio decoder.
+pub const PREDECODE_VOICE_SECONDS: i32 = 60;
+const MAX_SAMPLES: usize = PREDECODE_VOICE_SECONDS as usize * RATE as usize;
 /// Bounds Ogg packet assembly before a packet reaches the Opus decoder.
 const MAX_VOICE_BYTES: u64 = 128 << 20;
 
@@ -45,13 +46,13 @@ impl Decoded {
     }
 }
 
-/// Decodes the whole file; voice messages are short.
-// shortcut: whole-file decode in memory (about 5.8 MB a minute); stream it with the music player (row 261).
+/// Decodes a short voice file. The actual PCM limit still applies if the
+/// duration in the message metadata is missing or incorrect.
 ///
 /// # Errors
 ///
 /// When the file cannot be read, is not OGG Opus (some apps send MP3 or
-/// M4A voices) or is longer than 100 minutes.
+/// M4A voices), or exceeds the short-voice limit.
 pub fn decode(path: &Path) -> Result<Decoded, DecodeError> {
     let file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();
@@ -139,6 +140,19 @@ mod tests {
             .expect("writing to memory")
             .expect("long enough");
         (bytes, encoded.samples)
+    }
+
+    #[test]
+    #[ignore = "offline benchmark; set OXIGRAM_LONG_OPUS to a synthetic clip"]
+    fn offline_long_opus_whole_decode() {
+        let path = std::env::var_os("OXIGRAM_LONG_OPUS").expect("path to the Ogg Opus fixture");
+        let file = std::fs::File::open(&path).expect("open fixture");
+        let decoded = decode_from(std::io::BufReader::new(file), 100 * 60 * RATE as usize)
+            .expect("decode with the previous limit");
+        assert!(decoded.duration() > Duration::from_secs(60));
+        let bytes = decoded.samples.len() * std::mem::size_of::<i16>();
+        eprintln!("previous whole-voice PCM: {bytes} bytes");
+        std::hint::black_box(decoded);
     }
 
     #[test]

@@ -2,31 +2,21 @@
 
 mod client;
 mod credentials;
+mod desktop;
 mod device;
+mod notifications;
 mod paths;
 mod shutdown;
 mod updates;
 
 use anyhow::Context as _;
-use features::{Accounts, Root};
-use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement, Render,
-    SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
-};
+use gpui::{App, QuitMode, SharedString};
 use model::{Environment, Parameters, Secret};
-use style::color::{ColorId, ColorRef};
 use td_api::enums::{LogStream, OptionValue};
 use td_api::functions::{GetOption, SetLogStream};
 use td_api::types::LogStreamEmpty;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
-
-// From Telegram/SourceFiles/window/window.style (windowDefault*, windowMin*);
-// style-gen exports window.style with the first screens that need it.
-const WINDOW_DEFAULT_WIDTH: f32 = 800.0;
-const WINDOW_DEFAULT_HEIGHT: f32 = 600.0;
-const WINDOW_MIN_WIDTH: f32 = 380.0;
-const WINDOW_MIN_HEIGHT: f32 = 480.0;
 
 const TEST_DC_VAR: &str = "OXIGRAM_TEST_DC";
 /// `OXIGRAM_WITHHOLD_VIEWS=1` browses without reading messages, for checks on
@@ -81,7 +71,10 @@ fn main() -> anyhow::Result<()> {
     if connection.is_err() {
         tracing::error!("cannot start a Telegram connection");
     }
-    gpui_platform::application().run(move |cx: &mut App| {
+    let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
+    app.on_reopen(desktop::show);
+    app.run(move |cx: &mut App| {
+        cx.set_app_identity("OxiGram.Desktop", features::APP_NAME);
         if let Err(error) = ui::init(cx) {
             tracing::error!("{error:#}");
             cx.quit();
@@ -100,14 +93,14 @@ fn main() -> anyhow::Result<()> {
                 if let Some(device_model) = features::settings::custom_device_model(cx) {
                     parameters.device_model = device_model;
                 }
-                Content::Signed(client::start(runtime, parameters, data, cx))
+                desktop::Content::Signed(client::start(runtime, parameters, data, cx))
             }
             Err(notice) => {
                 shutdown::init(cx, None);
-                Content::Notice(notice)
+                desktop::Content::Notice(notice)
             }
         };
-        if let Err(error) = open_main_window(cx, content) {
+        if let Err(error) = desktop::init(cx, content) {
             tracing::error!("{error:#}");
             shutdown::quit(cx);
             return;
@@ -200,72 +193,6 @@ fn init_logging() -> anyhow::Result<()> {
         .try_init()
         .map_err(|error| anyhow::anyhow!(error))
         .context("initializing logging")
-}
-
-enum Content {
-    Signed(Entity<Accounts>),
-    Notice(SharedString),
-}
-
-fn open_main_window(cx: &mut App, content: Content) -> anyhow::Result<()> {
-    let bounds = Bounds::centered(
-        None,
-        size(px(WINDOW_DEFAULT_WIDTH), px(WINDOW_DEFAULT_HEIGHT)),
-        cx,
-    );
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT))),
-        // The bar is drawn in the theme's colours (`features::title_bar`).
-        titlebar: Some(TitlebarOptions {
-            title: Some(features::APP_NAME.into()),
-            appears_transparent: true,
-            ..Default::default()
-        }),
-        app_id: Some("oxigram".to_owned()),
-        ..Default::default()
-    };
-    features::title_bar::enable(cx);
-    match content {
-        Content::Signed(accounts) => cx
-            .open_window(options, |window, cx| {
-                cx.new(|cx| Root::new(accounts, window, cx))
-            })
-            .map(drop),
-        Content::Notice(notice) => cx
-            .open_window(options, |_, cx| cx.new(|_| Notice { notice }))
-            .map(drop),
-    }
-    .context("opening the main window (OxiGram needs a working GPU driver)")
-}
-
-/// Why OxiGram cannot start, such as missing API credentials.
-struct Notice {
-    notice: SharedString,
-}
-
-impl Render for Notice {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let notice = div()
-            .flex_1()
-            .p_8()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(ui::color(cx, ColorRef::Palette(ColorId::WindowBg)))
-            .text_color(ui::color(cx, ColorRef::Palette(ColorId::WindowFg)))
-            .child(self.notice.clone());
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(features::title_bar::title_bar(
-                features::APP_NAME,
-                window,
-                cx,
-            ))
-            .child(notice)
-    }
 }
 
 #[cfg(test)]

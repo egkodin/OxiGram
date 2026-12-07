@@ -103,6 +103,10 @@ For a local build on the target OS, run `bash scripts/build-release.sh`.
 The script uses the existing git-ignored `.env` and writes the executable to
 `target/dist/`.
 
+## Background mode
+
+Close the main window to keep OxiGram running. Use the tray or macOS menu bar icon to reopen it or quit. On Linux, this needs a StatusNotifierItem-compatible panel (for example KDE Plasma or GNOME with an AppIndicator extension); without one, closing minimizes the window so it remains accessible. Desktop notifications also need the operating system's notification service and permission. macOS notifications require the packaged `OxiGram.app`.
+
 ## Updates
 
 Release builds check GitHub Releases about 20 seconds after launch and once a day while running. **Update and Restart** verifies the release ZIP before replacing the local app or executable. Install into a writable directory. On Linux, updates use system `curl` for HTTPS. If your installation predates ZIP updates or uses a different package layout, install the latest ZIP manually. Set `OXIGRAM_DISABLE_UPDATES=1` to disable checks.

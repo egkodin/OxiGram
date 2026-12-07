@@ -18,6 +18,7 @@ futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 i18n.workspace = true
+image.workspace = true
 # `silence_output` for OXIGRAM_SILENT and the snapshots.
 media.workspace = true
 model.workspace = true
@@ -37,18 +38,30 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 ui.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", default-features = false, features = ["async-io"] }
+notify-rust = "4.18.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 # Its interface zoom (`set_interface_zoom`, ADR 0005), patched to vendor/gpui_macos.
 gpui_macos = { git = "https://github.com/zed-industries/zed", rev = "876c1b0c5fb0ed7c15703a1955ef4b3580bd73fa" }
 
 [target.'cfg(windows)'.dependencies]
 base64.workspace = true
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows-registry = "0.6.1"
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+tray-icon = { version = "0.28.0", default-features = false }
 
 [dev-dependencies]
 # `Window::render_to_image` for examples/snapshots.rs; dev-only, so release
 # builds keep gpui without test support.
 gpui_platform = { workspace = true, features = ["test-support"] }
-image.workspace = true
 # The snapshot fixtures' fixed time of day.
 chrono.workspace = true
 

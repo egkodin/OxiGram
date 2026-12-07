@@ -3,7 +3,9 @@ use std::future::Future;
 use futures::FutureExt as _;
 use td_api::enums::OptionValue;
 use td_api::functions::{SetOption, SetProfilePhoto, SetTdlibParameters};
-use td_api::types::{InputChatPhotoStatic, InputFileLocal, OptionValueBoolean, OptionValueString};
+use td_api::types::{
+    InputChatPhotoStatic, InputFileLocal, OptionValueBoolean, OptionValueInteger, OptionValueString,
+};
 pub use tg::ClientId;
 use tg::TdError;
 
@@ -115,6 +117,12 @@ impl Session {
             "language_pack_database_path",
             &parameters.language_pack_database,
         );
+        let notifications = self.client.request(&SetOption {
+            name: "notification_group_count_max".to_owned(),
+            value: Some(Box::new(OptionValue::Integer(OptionValueInteger {
+                value: 25,
+            }))),
+        });
         let tdlib = self
             .client
             .request(&SetTdlibParameters {
@@ -140,7 +148,11 @@ impl Session {
         async move {
             tdlib.await?;
             target.await?;
-            database.await
+            database.await?;
+            if notifications.await.is_err() {
+                tracing::warn!("TDLib did not enable desktop notifications");
+            }
+            Ok(())
         }
     }
 
