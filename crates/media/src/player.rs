@@ -17,7 +17,7 @@ use crate::{MAX_SPEED, MIN_SPEED};
 const ONE: u64 = 1 << 32;
 
 struct Shared {
-    samples: Arc<[i16]>,
+    samples: Arc<Box<[i16]>>,
     position: AtomicU64,
     /// Source samples per output frame, speed included.
     step: AtomicU64,

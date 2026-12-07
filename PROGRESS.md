@@ -1,5 +1,16 @@
 # Progress
 
+## Offline CPU and memory audit (2026-12-06)
+
+- Share trimmed voice PCM without copying the whole buffer into a second
+  allocation. The synthetic long-voice decode used about one third of the
+  previous peak RSS, with byte-identical output.
+- Bound cold zero-pixel metadata in the history photo cache without evicting
+  recently drawn entries. Added a regression test for zero-weight entries.
+- See [offline performance results](docs/perf.md#oxigram-015-offline-audit-2026-12-06)
+  for workloads and limitations. Integrated signed-in and native GUI
+  measurements remain pending.
+
 ## Call history (2026-12-06)
 
 - Calls opens a peer list with avatars, call direction, local timestamps

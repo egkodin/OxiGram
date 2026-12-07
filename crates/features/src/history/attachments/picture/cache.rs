@@ -14,6 +14,8 @@ use gpui::{
 
 /// Decoded bytes kept, a dozen 1280 px photos; the GPU holds each once more.
 const BUDGET: usize = 64 << 20;
+/// Bounds cold metadata, including failed entries with no decoded pixels.
+const MAX_ENTRIES: usize = 512;
 /// What was drawn this recently stays whatever the budget, or a screen of
 /// pictures over it would decode again every frame.
 const KEEP: Duration = Duration::from_secs(1);
@@ -43,9 +45,13 @@ impl<T> Recent<T> {
     }
 
     /// Removes the least recently drawn entries until the rest weigh
-    /// `budget` or less; those drawn within `KEEP` stay.
+    /// `budget` or less and a miss has room for one more entry. Recent
+    /// entries stay even when they exceed either limit.
     fn evict(&mut self, now: Instant, budget: usize, weigh: impl Fn(&T) -> usize) -> Vec<T> {
         let mut total: usize = self.entries.values().map(|entry| weigh(&entry.item)).sum();
+        if total <= budget && self.entries.len() < MAX_ENTRIES {
+            return Vec::new();
+        }
         let mut old: Vec<(u64, Instant)> = self
             .entries
             .iter()
@@ -55,7 +61,7 @@ impl<T> Recent<T> {
         old.sort_by_key(|(_, last_used)| *last_used);
         let mut evicted = Vec::new();
         for (key, _) in old {
-            if total <= budget {
+            if total <= budget && self.entries.len() < MAX_ENTRIES {
                 break;
             }
             if let Some(entry) = self.entries.remove(&key) {
@@ -158,6 +164,23 @@ mod tests {
         let mut recent = weights(&[(1, 5 * MB, 0), (2, 5 * MB, 1)], start);
         let evicted = recent.evict(start + Duration::from_secs(10), 10 * MB, |weight| *weight);
         assert!(evicted.is_empty());
+    }
+
+    #[test]
+    fn makes_room_when_failed_or_pending_entries_have_no_pixel_weight() {
+        let start = Instant::now();
+        let mut recent = Recent {
+            entries: HashMap::new(),
+        };
+        for key in 0..MAX_ENTRIES as u64 {
+            recent.get_or_insert(key, start, || 0);
+        }
+        let now = start + Duration::from_secs(2);
+        recent.get_or_insert(0, now, || 0);
+        assert_eq!(recent.evict(now, BUDGET, |weight| *weight), [0]);
+        assert!(recent.contains(0));
+        recent.get_or_insert(MAX_ENTRIES as u64, now, || 0);
+        assert_eq!(recent.entries.len(), MAX_ENTRIES);
     }
 
     #[test]

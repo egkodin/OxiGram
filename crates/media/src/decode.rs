@@ -35,7 +35,7 @@ pub enum DecodeError {
 /// A voice message's samples, ready to play.
 #[derive(Debug, Clone)]
 pub struct Decoded {
-    pub(crate) samples: Arc<[i16]>,
+    pub(crate) samples: Arc<Box<[i16]>>,
 }
 
 impl Decoded {
@@ -111,9 +111,10 @@ fn decode_from<R: Read + Seek>(reader: R, max_samples: usize) -> Result<Decoded,
     if let Some(end) = end.filter(|&end| end < samples.len()) {
         samples.truncate(end);
     }
-    let samples = samples.split_off(pre_skip.min(samples.len()));
+    // Trim in place, then share the boxed allocation without copying it into an Arc slice.
+    samples.drain(..pre_skip.min(samples.len()));
     Ok(Decoded {
-        samples: samples.into(),
+        samples: Arc::new(samples.into_boxed_slice()),
     })
 }
 

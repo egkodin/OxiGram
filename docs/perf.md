@@ -1,5 +1,39 @@
 # Performance and memory
 
+## OxiGram 0.1.5 offline audit (2026-12-06)
+
+Linux x86_64, synthetic inputs only. In seven alternating runs of
+`--check-release-configuration 0.1.5`, the published standalone launcher
+took a median 320.1 ms and the same executable from the embedded payload
+took 8.3 ms directly. Peak process RSS reported by wait4 was 41.85 MiB
+and 28.58 MiB respectively. This is an extraction/configuration probe,
+not a time-to-interactive or signed-in measurement.
+
+| Isolated workload | 0.1.5 | Patched |
+| --- | ---: | ---: |
+| 12-minute mono Opus decode, process peak RSS | 199.32 MiB | 67.44 MiB |
+| Same input, median decode time | 877.98 ms | 672.92 ms |
+| 10,000 zero-pixel photo-cache entries, retained | 10,000 | 512 |
+| Same cache bookkeeping, median time | 2,328.78 ms | 145.79 ms |
+| 10,000 inserts at 4 MiB simulated weight, retained | 34 | 34 |
+
+Five alternating runs per long-voice and cache configuration. Voice tests
+build the original and modified codec modules as separate binaries with
+matched Opus and Ogg dependencies; decoded PCM was byte-identical on the
+12-minute mono and 5-second stereo fixtures. Short-voice peak RSS did not
+change at the reported resolution. Timing is wall-clock and varies with host
+load. The cache test exercises real bookkeeping with synthetic weights, not
+decoded images, animations, or GPU allocations. It counts cold metadata,
+not process RSS; recently drawn entries can temporarily exceed the limit.
+The nonzero-weight scenario intentionally exceeds the byte budget inside
+the protected recency window; retention and timing stayed essentially
+unchanged.
+
+The voice path still stores decoded PCM (about 5.76 MB per minute). A
+streaming path for long local Opus should be measured against the existing
+player for seek, pause, speed and end-of-stream parity before changing it.
+No signed-in session or GPU/GUI profile was used in this audit.
+
 ## Standalone executable offline probe (2026-11-24)
 
 On Apple silicon, the signed standalone test file measured 50.01 MB. It
