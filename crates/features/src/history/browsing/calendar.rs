@@ -1,9 +1,11 @@
 //! The calendar a date badge opens (`CalendarBox`): a month of days, and a
 //! click on one jumps to its first message (`showCalendar`).
 
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, ZonedDateTime};
 use std::rc::Rc;
 
-use chrono::{Datelike as _, Days, Local, Months, NaiveDate, TimeZone as _};
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement, Render, StatefulInteractiveElement as _, Styled, WeakEntity,
@@ -29,7 +31,7 @@ use crate::store::spawn;
 
 const DAYS_IN_WEEK: u32 = 7;
 /// Telegram started in August 2013, so no chat is older.
-const TELEGRAM_START: (i32, u32, u32) = (2013, 8, 1);
+const TELEGRAM_START: (i16, i8, i8) = (2013, 8, 1);
 
 const WEEKDAYS: [Key; 7] = [
     key::lng_weekday1,
@@ -56,41 +58,33 @@ const MONTHS: [Key; 12] = [
 ];
 
 /// What a chosen day does.
-type OnChosen = Rc<dyn Fn(NaiveDate, &mut Window, &mut App)>;
-
-/// The first day of `date`'s month.
-fn month_of(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).unwrap_or(date)
-}
+type OnChosen = Rc<dyn Fn(Date, &mut Window, &mut App)>;
 
 /// `month` moved by `delta` months, if the calendar has it.
-fn shifted(month: NaiveDate, delta: i32) -> Option<NaiveDate> {
-    let by = Months::new(delta.unsigned_abs());
-    if delta < 0 {
-        month.checked_sub_months(by)
-    } else {
-        month.checked_add_months(by)
-    }
+fn shifted(month: Date, delta: i32) -> Option<Date> {
+    month.checked_add(Span::new().months(delta)).ok()
 }
 
 /// The days the grid shows for `month`: whole weeks from Monday, the
 /// neighbouring months' days at either end.
 // shortcut: weeks start on Monday and one month shows at a time; tdesktop follows the locale's first weekday and scrolls through every month.
-fn grid(month: NaiveDate) -> Vec<NaiveDate> {
-    let first = month_of(month);
-    let shift = first.weekday().num_days_from_monday();
-    let next = first + Months::new(1);
-    let days = u32::try_from((next - first).num_days()).unwrap_or(0);
+fn grid(month: Date) -> Vec<Date> {
+    let first = month.first_of_month();
+    let shift = u32::from(first.weekday().to_monday_zero_offset().unsigned_abs());
+    let days = u32::from(first.days_in_month().unsigned_abs());
     let cells = (shift + days).div_ceil(DAYS_IN_WEEK) * DAYS_IN_WEEK;
-    let start = first - Days::new(u64::from(shift));
     (0..cells)
-        .map(|cell| start + Days::new(u64::from(cell)))
+        .filter_map(|cell| {
+            first
+                .checked_add(Span::new().days(i64::from(cell) - i64::from(shift)))
+                .ok()
+        })
         .collect()
 }
 
 /// "October 2026" (`lng_month_year`).
-fn title(strings: &Strings, month: NaiveDate) -> String {
-    let name = MONTHS[month.month0() as usize];
+fn title(strings: &Strings, month: Date) -> String {
+    let name = MONTHS[(month.month() - 1) as usize];
     i18n::fill(
         strings.text(key::lng_month_year),
         &[
@@ -102,14 +96,14 @@ fn title(strings: &Strings, month: NaiveDate) -> String {
 
 /// What the calendar shows and does.
 pub(in crate::history) struct Calendar {
-    pub highlighted: NaiveDate,
-    pub min: NaiveDate,
-    pub max: NaiveDate,
+    pub highlighted: Date,
+    pub min: Date,
+    pub max: Date,
     pub on_chosen: OnChosen,
 }
 
 struct CalendarBox {
-    month: NaiveDate,
+    month: Date,
     calendar: Calendar,
     layers: WeakEntity<Layers>,
     focus: FocusHandle,
@@ -129,8 +123,8 @@ impl CalendarBox {
     }
 
     /// The month `delta` away, unless it is past the chat's first or last day.
-    fn target(&self, delta: i32) -> Option<NaiveDate> {
-        let range = month_of(self.calendar.min)..=month_of(self.calendar.max);
+    fn target(&self, delta: i32) -> Option<Date> {
+        let range = self.calendar.min.first_of_month()..=self.calendar.max.first_of_month();
         shifted(self.month, delta).filter(|month| range.contains(month))
     }
 
@@ -200,10 +194,10 @@ impl CalendarBox {
         div().child(title_row).child(days)
     }
 
-    fn day(&self, date: NaiveDate, cx: &mut Context<Self>) -> AnyElement {
+    fn day(&self, date: Date, cx: &mut Context<Self>) -> AnyElement {
         let st = &DEFAULT_CALENDAR_SIZES;
         let calendar = &self.calendar;
-        let is_grayed = month_of(date) != self.month;
+        let is_grayed = date.first_of_month() != self.month;
         let is_enabled = (calendar.min..=calendar.max).contains(&date);
         let is_highlighted = date == calendar.highlighted;
         let palette = |id| color(cx, ColorRef::Palette(id));
@@ -215,7 +209,10 @@ impl CalendarBox {
         };
         let inner = px_of(st.cell_inner);
         let circle = div()
-            .id(("calendar-day", date.num_days_from_ce().unsigned_abs()))
+            .id((
+                "calendar-day",
+                u32::from(date.day_of_year().unsigned_abs()) << 16 | u32::from(date.year() as u16),
+            ))
             .size(inner)
             .rounded(inner / 2.0)
             .flex()
@@ -250,7 +247,7 @@ impl CalendarBox {
             .into_any_element()
     }
 
-    fn choose(&mut self, date: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(&mut self, date: Date, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
         (self.calendar.on_chosen)(date, window, cx);
     }
@@ -310,7 +307,7 @@ pub(in crate::history) fn show(
 ) {
     let weak = layers.downgrade();
     let view = cx.new(|cx| CalendarBox {
-        month: month_of(calendar.highlighted),
+        month: calendar.highlighted.first_of_month(),
         calendar,
         layers: weak,
         focus: cx.focus_handle(),
@@ -321,24 +318,22 @@ pub(in crate::history) fn show(
 }
 
 /// The Unix time `date` starts at here.
-fn day_start(date: NaiveDate) -> Option<i64> {
-    let midnight = date.and_hms_opt(0, 0, 0)?;
-    Local
-        .from_local_datetime(&midnight)
-        .earliest()
-        .map(|time| time.timestamp())
+fn day_start(date: Date) -> Option<i64> {
+    let midnight = date.at(0, 0, 0, 0);
+    crate::presentation::date_format::earliest_in(&TimeZone::system(), midnight)
+        .map(|time| time.timestamp().as_second())
 }
 
 impl HistoryView {
     /// Opens the calendar at `day`, from the chat's first day to today.
     pub(in crate::history) fn show_calendar(
         &mut self,
-        day: NaiveDate,
+        day: Date,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (year, month, first_day) = TELEGRAM_START;
-        let start = NaiveDate::from_ymd_opt(year, month, first_day).unwrap_or(day);
+        let start = Date::new(year, month, first_day).unwrap_or(day);
         let first_loaded = self
             .store
             .read(cx)
@@ -346,8 +341,10 @@ impl HistoryView {
             .history(self.key())
             .filter(|history| history.older_page().is_none())
             .and_then(|history| history.messages().first())
-            .and_then(|message| crate::presentation::date_format::day(message.date, &Local));
-        let today = Local::now().date_naive();
+            .and_then(|message| {
+                crate::presentation::date_format::day(message.date, &TimeZone::system())
+            });
+        let today = ZonedDateTime::now().date();
         let weak = cx.weak_entity();
         let calendar = Calendar {
             highlighted: day,
@@ -361,7 +358,7 @@ impl HistoryView {
     }
 
     /// Jumps to the first message of `date` (`resolveJumpToDate`).
-    fn open_day(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+    fn open_day(&mut self, date: Date, cx: &mut Context<Self>) {
         let Some(start) = day_start(date) else {
             return;
         };
@@ -386,8 +383,8 @@ impl HistoryView {
 mod tests {
     use super::*;
 
-    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(year, month, day).expect("a valid test date")
+    fn date(year: i16, month: i8, day: i8) -> Date {
+        Date::new(year, month, day).expect("a valid test date")
     }
 
     #[test]

@@ -12,7 +12,7 @@ use futures::StreamExt as _;
 use gpui::{App, AppContext as _, AsyncApp, Entity, WeakEntity};
 use model::{Event, Parameters, Session, auth};
 
-use crate::{notifications::AccountNotifications, paths, shutdown};
+use crate::{desktop, notifications::AccountNotifications, paths, shutdown};
 
 /// What every client of this run needs.
 struct Connection {
@@ -119,10 +119,11 @@ fn pump(
                 if notification_event(&event) {
                     let settings = features::settings::notify(cx);
                     let foreground = settings.desktop
-                        && cx.windows().into_iter().any(|handle| {
-                            cx.update_window(handle, |_, window, _| window.is_window_active())
-                                .unwrap_or_default()
-                        });
+                        && client
+                            .accounts
+                            .upgrade()
+                            .is_some_and(|accounts| accounts.read(cx).active_id() == client.id)
+                        && desktop::visible_window(cx).is_some();
                     notifications.update(
                         &event,
                         client.store.read(cx).state(),

@@ -2,9 +2,9 @@
 //! then the main chat list in its order, filtered by name, only chats the
 //! user can write in.
 
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Styled,
     Subscription, WeakEntity, Window, prelude::*, uniform_list,
@@ -181,7 +181,7 @@ impl RecipientsBox {
         );
         let (text, is_active) = match found.user().and_then(|user| state.chats().user(user)) {
             Some(user) => {
-                let line = status(strings, user, &Local::now());
+                let line = status(strings, user, &ZonedDateTime::now());
                 (line.text, line.is_online)
             }
             None => (

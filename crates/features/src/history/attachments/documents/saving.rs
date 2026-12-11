@@ -70,8 +70,8 @@ impl HistoryView {
         let name = match &message.content {
             Content::Document { name, .. } if !name.is_empty() => name.clone(),
             // `filedialogDefaultName`.
-            Content::Photo(_) => chrono::Local::now()
-                .format("photo_%Y-%m-%d_%H-%M-%S.jpg")
+            Content::Photo(_) => jiff::ZonedDateTime::now()
+                .strftime("photo_%Y-%m-%d_%H-%M-%S.jpg")
                 .to_string(),
             _ => path
                 .file_name()

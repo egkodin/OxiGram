@@ -1,9 +1,9 @@
 //! The group message menu's first line (`AddWhoReactedAction`): who saw
 //! the message and who reacted, opening the reactions list.
 
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{App, Task, Window};
 use model::message::{Content, Message, Sender};
 use model::message_actions::Abilities;
@@ -148,10 +148,12 @@ impl HistoryView {
         let abilities = abilities?;
         let viewers = match who_read {
             Some(WhoRead::Date(date)) if abilities.can_get_read_date => {
-                return read_date::text(strings(cx), date, &Local::now()).map(|text| WhoLine {
-                    text,
-                    icon: WHO_READ_CHECKS,
-                    on_click: None,
+                return read_date::text(strings(cx), date, &ZonedDateTime::now()).map(|text| {
+                    WhoLine {
+                        text,
+                        icon: WHO_READ_CHECKS,
+                        on_click: None,
+                    }
                 });
             }
             Some(WhoRead::Viewers(viewers)) if abilities.can_get_viewers => Some(viewers),

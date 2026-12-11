@@ -2,13 +2,13 @@
 //! `DetailsFiller::setupInfo`), notifications and the shared media
 //! buttons (`SetupSharedMediaClassic`).
 
-use chrono::{Datelike as _, Local};
 use gpui::Entity;
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::*,
 };
 use i18n::{Key, key};
+use jiff::ZonedDateTime;
 use model::chat_actions::Muting;
 use model::file::File;
 use model::profile::Birthday;
@@ -73,7 +73,7 @@ impl InfoView {
         if let Subject::User(id) = self.subject
             && let Some(user) = state.chats().user(id)
         {
-            let status = crate::status::status(strings(cx), user, &Local::now());
+            let status = crate::status::status(strings(cx), user, &ZonedDateTime::now());
             return Look {
                 name: user.name(),
                 photo: user.photo.clone(),
@@ -448,13 +448,10 @@ pub(crate) fn birthday_text(birthday: Birthday, cx: &App) -> String {
             ("year", &year.to_string()),
         ],
     );
-    let today = Local::now().date_naive();
-    let had_birthday = (today.month(), today.day())
-        >= (
-            u32::try_from(birthday.month).unwrap_or(0),
-            u32::try_from(birthday.day).unwrap_or(0),
-        );
-    let age = today.year() - year - i32::from(!had_birthday);
+    let today = ZonedDateTime::now().date();
+    let had_birthday = (i32::from(today.month()), i32::from(today.day()))
+        >= (birthday.month.max(0), birthday.day.max(0));
+    let age = i32::from(today.year()) - year - i32::from(!had_birthday);
     tr_plural(
         cx,
         key::lng_info_birthday_years,

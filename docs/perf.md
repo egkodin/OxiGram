@@ -1,5 +1,26 @@
 # Performance and memory
 
+## Native desktop baseline
+
+Measure the unpacked release with a disposable signed-in account. Warm up
+each scenario until initial sync, visible photo downloads, and animations
+finish. On Linux and macOS, identify the GUI process (not the Linux launcher)
+and run `python3 scripts/sample-desktop.py <pid>`. Record these 50-second
+samples separately:
+
+1. Sign-in screen, before signing in.
+2. Signed-in chat list at rest.
+3. Window closed to the tray, before visiting a media-heavy chat.
+4. Window closed to the tray after scrolling a fixed photo-heavy chat.
+5. The same background state after 30 minutes, if checking for growth.
+
+On Windows, sample `WorkingSet64` and `TotalProcessorTime` from
+`Get-Process -Id <pid>` at the same intervals and report CPU as change in
+process CPU time divided by time elapsed. Report RAM in decimal MB. On macOS,
+record physical footprint separately from RSS if using Instruments. Use the
+same account, display setup, and workload for before/after comparisons.
+A GUI-only or synthetic measurement does not establish a signed-in memory cap.
+
 ## Background and long-voice follow-up (2026-12-07)
 
 Closing the last window now drops the history photo, rounded-avatar, icon,

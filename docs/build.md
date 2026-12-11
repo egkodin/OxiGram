@@ -103,6 +103,31 @@ For a local build on the target OS, run `bash scripts/build-release.sh`.
 The script uses the existing git-ignored `.env` and writes the executable to
 `target/dist/`.
 
+## Native release smoke tests
+
+Use unpacked release ZIPs on Windows x64, macOS Apple Silicon, and Linux x64.
+Do not use a production Telegram profile for this checklist.
+
+- **Updater:** Copy the previous release to a writable test directory and
+  preserve a disposable profile. Accept the update, check the installed
+  version after restart, and confirm the same profile was reopened. On a
+  candidate build, force a recoverable download failure after the offer
+  appears; restore connectivity and choose **Retry** without restarting.
+  Also check that cancelling leaves the existing install untouched.
+- **Background:** Close the last window and confirm the tray icon stays.
+  Reopen from the icon, then quit from the tray and confirm the process exits.
+  On Linux also check the minimize fallback without a tray host.
+- **Notifications:** With system notifications allowed and Focus/Do Not
+  Disturb off, receive a message, mention and reaction with the window shut.
+  Read one item in OxiGram or on another device; only that item's notification
+  should disappear. Keep two accounts signed in for the inactive-account case:
+  leave A active, send to B, switch to B, and read the message to clear B's
+  notification.
+
+CI's offline package launch check is separate from this checklist. Review the
+dependency policy and vulnerability audit jobs independently; a successful
+platform package does not imply either dependency check passed.
+
 ## Background mode
 
 Close the main window to keep OxiGram running. Use the tray or macOS menu bar icon to reopen it or quit. On Linux, this needs a StatusNotifierItem-compatible panel (for example KDE Plasma or GNOME with an AppIndicator extension); without one, closing minimizes the window so it remains accessible. Desktop notifications also need the operating system's notification service and permission. macOS notifications require the packaged `OxiGram.app`.

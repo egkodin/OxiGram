@@ -2,9 +2,9 @@
 //! (`PhoneClickHandler`, `BankCardClickHandler`,
 //! `FormattedDateClickHandler`).
 
-use chrono::Local;
 use gpui::{Anchor, AppContext as _, ClipboardItem, Context, Pixels, Point, Window};
 use i18n::key;
+use jiff::ZonedDateTime;
 use model::RequestError;
 use model::UserId;
 use model::text::{DateFormat, Precision};
@@ -171,7 +171,7 @@ impl HistoryView {
             date: Precision::Long,
             has_day_of_week: true,
         };
-        let date = dates::format(strings(cx), unix_time, long, &Local::now());
+        let date = dates::format(strings(cx), unix_time, long, &ZonedDateTime::now());
         let (copy, copied) = (
             tr(cx, key::lng_context_copy_date),
             tr(cx, key::lng_date_copied),

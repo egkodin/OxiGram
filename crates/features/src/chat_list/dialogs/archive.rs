@@ -1,9 +1,9 @@
 //! The archive's row in the main list (`Data::Folder`): the names of its
 //! latest chats, the unread ones highlighted.
 
-use chrono::{DateTime, Local};
 use gpui::{AnyElement, Context, ParentElement, SharedString, Styled, div};
 use i18n::{Strings, key};
+use jiff::ZonedDateTime;
 use model::State;
 use model::chat::{Chat, ChatList};
 use model::chats::ChatDirectory;
@@ -143,7 +143,12 @@ impl Dialogs {
         } else {
             Lit::Normal
         };
-        let row = archive_row(self.store.read(cx).state(), strings(cx), lit, &Local::now());
+        let row = archive_row(
+            self.store.read(cx).state(),
+            strings(cx),
+            lit,
+            &ZonedDateTime::now(),
+        );
         let open = |this: &mut Self, cx: &mut Context<Self>| this.open_list(ChatList::Archive, cx);
         if self.narrow {
             return self.wrap_row(RowKey::Archive, NarrowRow(row), cx, open);
@@ -212,7 +217,7 @@ impl Dialogs {
 
 /// The archive folder's row: its latest chats' names, and how many of
 /// them are unread in a muted badge.
-fn archive_row(state: &State, strings: &Strings, lit: Lit, now: &DateTime<Local>) -> Row {
+fn archive_row(state: &State, strings: &Strings, lit: Lit, now: &ZonedDateTime) -> Row {
     let chats = state.chats();
     let unread = chats.unread(ChatList::Archive).chats;
     Row {

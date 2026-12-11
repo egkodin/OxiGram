@@ -4,12 +4,11 @@
 //! videos play with the controller under them (`media_video`).
 
 use crate::presentation::date_format;
+use jiff::ZonedDateTime;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-
-use chrono::{DateTime, Days, Local};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -617,15 +616,15 @@ pub(crate) fn open(
 }
 
 /// "today at 10:00", "yesterday at 10:00" or "October 26 at 10:00".
-fn date(unix_time: i32, now: &DateTime<Local>, cx: &App) -> String {
-    let time = date_format::time(unix_time, &Local);
-    let Some(day) = date_format::day(unix_time, &Local) else {
+fn date(unix_time: i32, now: &ZonedDateTime, cx: &App) -> String {
+    let time = date_format::time(unix_time, now.time_zone());
+    let Some(day) = date_format::day(unix_time, now.time_zone()) else {
         return time;
     };
-    let today = now.date_naive();
+    let today = now.date();
     let (key, date) = if day == today {
         (key::lng_mediaview_today, String::new())
-    } else if today.checked_sub_days(Days::new(1)) == Some(day) {
+    } else if today.yesterday().ok() == Some(day) {
         (key::lng_mediaview_yesterday, String::new())
     } else {
         let date = date_format::date_badge(strings(cx), day, now);
@@ -686,7 +685,7 @@ impl HistoryView {
 
     /// The photos shown that `pick` keeps, oldest first.
     fn entries(&self, pick: impl Fn(&Message) -> bool, cx: &App) -> Vec<Entry> {
-        let now = Local::now();
+        let now = ZonedDateTime::now();
         let chats = self.store.read(cx).state().chats();
         self.shown
             .iter()

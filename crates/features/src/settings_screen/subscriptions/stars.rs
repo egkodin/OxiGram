@@ -225,7 +225,7 @@ impl StarsPage {
         let date = crate::presentation::date_format::date_time_full(
             crate::lang::strings(cx),
             item.date,
-            &chrono::Local::now(),
+            &jiff::ZonedDateTime::now(),
         );
         let date = if item.is_refund {
             format!("{date} {}", tr(cx, key::lng_channel_earn_history_return))

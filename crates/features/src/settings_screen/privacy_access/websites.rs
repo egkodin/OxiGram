@@ -2,9 +2,9 @@
 //! websites logged in with Telegram, each one's details.
 // shortcut: the list loads once per opening, tdesktop polls it every 30 s while open; bot userpics are round, tdesktop's are the forum shape. With row "Connected websites".
 
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement, Render, SharedString, Styled, Task, Window, div,
@@ -198,7 +198,7 @@ impl WebsitesPage {
         } else {
             &site.location
         };
-        let date = crate::dialogs::date_text(strings(cx), site.last_active, &Local::now());
+        let date = crate::dialogs::date_text(strings(cx), site.last_active, &ZonedDateTime::now());
         let (open, disconnect) = (cx.weak_entity(), cx.weak_entity());
         let (opened, disconnected) = (site.clone(), site.clone());
         ListRow {

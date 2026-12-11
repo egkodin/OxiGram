@@ -55,7 +55,7 @@ is the definition of done: oxigram is finished when every row is `done`, or
 | accounts | Switch accounts from the main menu, with unread badges per account | M8 | in progress | snapshots 251-271: the accounts list under the cover's arrow, ring on the active one, badges on the others, the arrow's and menu button's unread dot, right-click menu (copy phone, use this account, mark all read, log out); switching without a restart, the active one remembered; no arrow animation, no "Open in new window"; not verified live yet |
 | accounts | Online while the window is active and in use, offline when it is not, after 30 s without a key press, click or wheel, or when the account is switched away (`Updates::updateOnline`, `offlineIdleTimeout`) | M8 | in progress | `features/presence.rs`; live 2026-11-04 (live test 30): "online" with the window in front, "last seen just now" behind it; the `OXIGRAM_LOG=features=debug` log shows Offline 31 s after the last input and Online again on a wheel turn; the timeout is the 30 s default, not the server's; mouse moves and the OS idle time (`LastUserInputTime`) do not count; offline on account switch not seen live (live test 27) |
 | accounts | Accounts in the tray menu | M8 | todo | |
-| accounts | Per-account notifications from inactive accounts | M8 | todo | |
+| accounts | Per-account notifications from inactive accounts | M8 | in progress | One notification controller per live account. Only the active account with a visible, focused window can suppress an open-chat banner. Native multi-account delivery is not yet verified. |
 | accounts | Reorder accounts | M8 | todo | |
 
 ## Chat list (`dialogs/`)

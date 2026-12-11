@@ -20,9 +20,9 @@ pub(crate) use self::row::{Lit, unread_badge};
 pub(crate) use self::search::CompleteQuery;
 pub(crate) use self::sidebar::OnMainMenu;
 
+use jiff::ZonedDateTime;
 use std::ops::Range;
 
-use chrono::{DateTime, Local};
 use gpui::{
     AnyElement, App, Context, DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle,
     IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollEvent,
@@ -363,8 +363,15 @@ impl Dialogs {
                 .and_then(|search| search.message(index))
         });
         let state = self.store.read(cx).state();
-        let (row, download) =
-            build_row(state, strings(cx), id, self.list, found, lit, &Local::now());
+        let (row, download) = build_row(
+            state,
+            strings(cx),
+            id,
+            self.list,
+            found,
+            lit,
+            &ZonedDateTime::now(),
+        );
         if let Some(file) = download {
             self.download(file, cx);
         }
@@ -602,7 +609,7 @@ fn build_row(
     list: ChatList,
     found: Option<&Message>,
     lit: Lit,
-    now: &DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> (Row, Option<FileId>) {
     let chats = state.chats();
     let Some(chat) = chats.chat(id) else {
@@ -709,8 +716,9 @@ fn build_row(
             .position(list)
             .is_some_and(|position| position.is_pinned);
     let is_online = !is_self
-        && user
-            .is_some_and(|user| user.is_online(i32::try_from(now.timestamp()).unwrap_or(i32::MAX)));
+        && user.is_some_and(|user| {
+            user.is_online(i32::try_from(now.timestamp().as_second()).unwrap_or(i32::MAX))
+        });
     (
         Row {
             userpic,
@@ -792,7 +800,7 @@ pub(crate) fn photo_userpic(
     (source, Some(photo.small.id))
 }
 
-pub(crate) fn date_text(strings: &Strings, date: i32, now: &DateTime<Local>) -> SharedString {
+pub(crate) fn date_text(strings: &Strings, date: i32, now: &ZonedDateTime) -> SharedString {
     match date::format(i64::from(date), now) {
         DialogDate::Time(text) | DialogDate::Date(text) => text.into(),
         DialogDate::Weekday(day) => strings.text(weekday_key(day)).into(),

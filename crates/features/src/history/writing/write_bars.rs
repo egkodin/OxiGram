@@ -3,12 +3,12 @@
 //! Mute or Unmute, Start, or why the admins closed the field.
 
 use crate::presentation::date_format;
-use chrono::Local;
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, div,
 };
 use i18n::key;
+use jiff::ZonedDateTime;
 use model::chat_actions::Muting;
 use model::rights::{Restriction, Writing};
 use style::chat::HISTORY_SEND_DISABLED;
@@ -114,11 +114,11 @@ impl HistoryView {
     fn restriction(&self, restriction: Restriction, cx: &mut Context<Self>) -> AnyElement {
         let text = match restriction {
             Restriction::Until(until) => {
-                let now = Local::now();
-                let date = date_format::day(until, &Local)
+                let now = ZonedDateTime::now();
+                let date = date_format::day(until, now.time_zone())
                     .map(|date| date_format::date_badge(strings(cx), date, &now))
                     .unwrap_or_default();
-                let time = date_format::time(until, &Local);
+                let time = date_format::time(until, now.time_zone());
                 tr_with(
                     cx,
                     key::lng_restricted_send_message_until,

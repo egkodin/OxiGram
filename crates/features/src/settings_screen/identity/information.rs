@@ -3,11 +3,11 @@
 //! the birthday.
 // shortcut: no right-click copy menus on the rows, no name colour row (`AddPeerColorButton`), no business chat automation row and no accounts list under the birthday; with row "My account".
 
+use jiff::ZonedDateTime;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::Local;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement, Render, StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
@@ -204,7 +204,7 @@ impl InformationPage {
         let (userpic, missing) =
             photo_userpic(state.chats(), user.photo.as_ref(), user.accent_color, &name);
         let has_photo = user.photo.is_some();
-        let status = crate::status::status(strings(cx), user, &Local::now()).text;
+        let status = crate::status::status(strings(cx), user, &ZonedDateTime::now()).text;
         if let Some(file) = missing {
             self.download(file, cx);
         }

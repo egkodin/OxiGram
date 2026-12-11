@@ -201,7 +201,7 @@ fn row(entry: &Entry, state: &model::State, cx: &App) -> Option<Row> {
 
 /// "Oct 28 at 10:00" (`langDateTime`).
 fn date(unix_time: i32, cx: &App) -> String {
-    date_format::date_time_full(strings(cx), unix_time, &chrono::Local::now())
+    date_format::date_time_full(strings(cx), unix_time, &jiff::ZonedDateTime::now())
 }
 
 /// A file's square without a thumbnail (`DocumentGenericPreview`): one of

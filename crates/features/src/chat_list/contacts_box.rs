@@ -1,9 +1,9 @@
 //! The contacts box from the main menu (`PrepareContactsBox`): contacts
 //! sorted by when they were last online, filtered by name.
 
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Styled,
     Subscription, WeakEntity, Window, prelude::*, uniform_list,
@@ -255,7 +255,7 @@ impl ContactsBox {
         let name = user.name();
         let (userpic, download) =
             photo_userpic(chats, user.photo.as_ref(), user.accent_color, &name);
-        let line = status(strings(cx), user, &Local::now());
+        let line = status(strings(cx), user, &ZonedDateTime::now());
         if let Some(file) = download {
             self.download(file, cx);
         }
@@ -294,7 +294,7 @@ impl Render for ContactsBox {
         let search = peer_list::search_row(self.search.clone(), cx);
 
         let state = self.store.read(cx).state();
-        let now = Local::now().timestamp();
+        let now = ZonedDateTime::now().timestamp().as_second();
         let ids: Rc<Vec<UserId>> = Rc::new(
             shown(state.chats().users(), state.me, &self.query, now)
                 .into_iter()

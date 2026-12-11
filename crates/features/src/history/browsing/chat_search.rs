@@ -2,9 +2,9 @@
 //! history, and under it the place among the results with arrows that
 //! jump to the next and previous one.
 
+use jiff::ZonedDateTime;
 use std::time::Duration;
 
-use chrono::Local;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _,
     Subscription, Window, div,
@@ -299,7 +299,7 @@ impl HistoryView {
         let weak = cx.weak_entity();
         let calendar = IconButton::new("history-search-calendar", &DIALOG_CALENDAR).on_click(
             move |_, window, cx| {
-                let today = Local::now().date_naive();
+                let today = ZonedDateTime::now().date();
                 let _ = weak.update(cx, |this, cx| this.show_calendar(today, window, cx));
             },
         );

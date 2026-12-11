@@ -3,9 +3,9 @@
 // shortcut: the big userpic is static, tdesktop plays a Lottie per device; add it with Lottie support.
 
 use crate::presentation::date_format;
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Styled,
@@ -129,7 +129,11 @@ pub(super) fn show(
 ) {
     let details = Details {
         cover: Cover::Device(session.device),
-        subtitle: date_format::date_time_full(strings(cx), session.last_active, &Local::now()),
+        subtitle: date_format::date_time_full(
+            strings(cx),
+            session.last_active,
+            &ZonedDateTime::now(),
+        ),
         has_location: !session.location.is_empty(),
         rows: vec![
             (

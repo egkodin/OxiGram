@@ -2,9 +2,9 @@
 //! (`ActionsFiller`): send a message, share, delete or block the contact,
 //! report, leave or delete the chat.
 
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{AnyElement, App, Context, IntoElement, Styled as _, Window, prelude::*};
 use i18n::key;
 use model::ChatId;
@@ -71,7 +71,7 @@ impl InfoView {
             found.accent_color,
             &name,
         );
-        let status = crate::status::status(strings(cx), found, &Local::now());
+        let status = crate::status::status(strings(cx), found, &ZonedDateTime::now());
         if let Some(file) = download {
             self.download(file, cx);
         }

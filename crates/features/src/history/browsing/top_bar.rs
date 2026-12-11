@@ -2,12 +2,12 @@
 //! status, with a back arrow and the userpic when the chat fills the
 //! window.
 
-use chrono::Local;
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use i18n::key;
+use jiff::ZonedDateTime;
 use model::chat::ChatKind;
 use model::{ChatId, State};
 use style::basic::SEMIBOLD_FONT;
@@ -42,7 +42,7 @@ fn status_line(state: &State, chat: ChatId, cx: &App) -> Option<(String, ColorRe
     }
     match chat.kind {
         ChatKind::Private { user } | ChatKind::Secret { user } => {
-            let line = status(strings(cx), chats.user(user)?, &Local::now());
+            let line = status(strings(cx), chats.user(user)?, &ZonedDateTime::now());
             let fg = if line.is_online {
                 HISTORY_STATUS_FG_ACTIVE
             } else {

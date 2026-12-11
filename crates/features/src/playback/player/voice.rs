@@ -1,8 +1,9 @@
 //! Voice and round-video labels and eligibility for the playback queue.
 
-use chrono::Local;
 use gpui::App;
 use i18n::key;
+use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
 use model::chats::ChatDirectory;
 use model::message::{Content, Message, SelfDestruct, Sender, VoiceNote};
 
@@ -35,12 +36,15 @@ impl Origin {
         } else {
             crate::message_presentation::service::sender_name(strings, chats, self.sender)
         };
-        let date = chrono::DateTime::from_timestamp(i64::from(self.date), 0)
-            .map(|date| date.with_timezone(&Local))
+        let date = crate::presentation::date_format::at(i64::from(self.date), &TimeZone::system())
             .map_or_else(String::new, |sent| {
-                let time = sent.format("%H:%M").to_string();
-                let days = Local::now().date_naive() - sent.date_naive();
-                match days.num_days() {
+                let time = sent.strftime("%H:%M").to_string();
+                let days = ZonedDateTime::now()
+                    .date()
+                    .duration_since(sent.date())
+                    .as_hours()
+                    / 24;
+                match days {
                     0 => i18n::fill(&tr(cx, key::lng_player_message_today), &[("time", &time)]),
                     1 => i18n::fill(
                         &tr(cx, key::lng_player_message_yesterday),
@@ -49,7 +53,7 @@ impl Origin {
                     _ => i18n::fill(
                         &tr(cx, key::lng_player_message_date),
                         &[
-                            ("date", &sent.format("%d.%m.%y").to_string()),
+                            ("date", &sent.strftime("%d.%m.%y").to_string()),
                             ("time", &time),
                         ],
                     ),

@@ -4,8 +4,8 @@
 //! (`WhoReactedContextAction`).
 
 use crate::presentation::date_format;
-use chrono::{DateTime, Datelike as _, Days, TimeZone};
 use i18n::{Strings, key};
+use jiff::ZonedDateTime;
 use model::UserId;
 use model::message_actions::ReadDate;
 
@@ -21,14 +21,11 @@ pub(in crate::history) enum WhoRead {
 
 /// "today at 14:05", "yesterday at 9:30" or "Oct 3 at 18:00"; "read"
 /// when either side hides read dates; none while unread or too old.
-pub(in crate::history) fn text<Tz: TimeZone>(
+pub(in crate::history) fn text(
     strings: &Strings,
     date: ReadDate,
-    now: &DateTime<Tz>,
-) -> Option<String>
-where
-    Tz::Offset: std::fmt::Display,
-{
+    now: &ZonedDateTime,
+) -> Option<String> {
     let unix_time = match date {
         ReadDate::Read(unix_time) => unix_time,
         ReadDate::Hidden | ReadDate::MyHidden => {
@@ -36,10 +33,10 @@ where
         }
         ReadDate::Unread | ReadDate::TooOld => return None,
     };
-    let tz = now.timezone();
-    let day = date_format::day(unix_time, &tz)?;
-    let time = date_format::time(unix_time, &tz);
-    let today = now.date_naive();
+    let tz = now.time_zone();
+    let day = date_format::day(unix_time, tz)?;
+    let time = date_format::time(unix_time, tz);
+    let today = now.date();
     let fill = |key, extra: &[(&str, &str)]| {
         let mut args = vec![("time", time.as_str())];
         args.extend_from_slice(extra);
@@ -47,11 +44,11 @@ where
     };
     Some(if day == today {
         fill(key::lng_mediaview_today, &[])
-    } else if today.checked_sub_days(Days::new(1)) == Some(day) {
+    } else if today.yesterday().ok() == Some(day) {
         fill(key::lng_mediaview_yesterday, &[])
     } else {
         // shortcut: no year; TDLib keeps read dates for a week, so it never differs.
-        let month = strings.text(date_format::SMALL_MONTHS[day.month0() as usize]);
+        let month = strings.text(date_format::SMALL_MONTHS[(day.month() - 1) as usize]);
         let date = i18n::fill(
             strings.text(key::lng_month_day),
             &[("month", month), ("day", &day.day().to_string())],
@@ -136,24 +133,22 @@ pub(in crate::history) fn seen(strings: &Strings, seen: &Seen) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::FixedOffset;
+    use jiff::tz::TimeZone;
 
     use super::*;
 
     #[test]
     fn read_dates_name_today_yesterday_or_the_day() {
-        let tz = FixedOffset::east_opt(0).expect("UTC is a valid offset");
-        let now = tz
-            .with_ymd_and_hms(2026, 10, 27, 12, 0, 0)
-            .single()
+        let tz = TimeZone::UTC;
+        let now = jiff::civil::datetime(2026, 10, 27, 12, 0, 0, 0)
+            .to_zoned_datetime(tz.clone())
             .expect("a valid test time");
         let strings = Strings::english();
         let at = |day, hour| {
-            let time = tz
-                .with_ymd_and_hms(2026, 10, day, hour, 5, 0)
-                .single()
+            let time = jiff::civil::datetime(2026, 10, day, hour, 5, 0, 0)
+                .to_zoned_datetime(tz.clone())
                 .expect("a valid test time");
-            ReadDate::Read(i32::try_from(time.timestamp()).expect("fits"))
+            ReadDate::Read(i32::try_from(time.timestamp().as_second()).expect("fits"))
         };
         assert_eq!(
             text(&strings, at(27, 9), &now).as_deref(),

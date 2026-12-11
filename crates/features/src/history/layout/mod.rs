@@ -4,7 +4,7 @@
 
 pub(in crate::history) mod pills;
 
-use chrono::TimeZone;
+use jiff::tz::TimeZone;
 use model::message::{Content, Message};
 
 /// Messages closer than this join the previous one's run
@@ -13,7 +13,7 @@ const ATTACH_SECONDS: u32 = 900;
 
 /// Whether `message` continues the run of `previous`: the same sender,
 /// within 15 minutes, on the same day, and neither is a service message.
-pub(crate) fn is_attached<Tz: TimeZone>(previous: &Message, message: &Message, tz: &Tz) -> bool {
+pub(crate) fn is_attached(previous: &Message, message: &Message, tz: &TimeZone) -> bool {
     !is_service(previous)
         && !is_service(message)
         && previous.sender == message.sender
@@ -45,7 +45,6 @@ pub(crate) fn short_count(count: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use model::message::Sender;
     use model::text::FormattedText;
     use model::{ChatId, MessageId, UserId};
@@ -64,7 +63,7 @@ mod tests {
 
     #[test]
     fn same_sender_within_fifteen_minutes_on_one_day_attaches() {
-        let utc = Utc;
+        let utc = TimeZone::UTC;
         assert!(!is_attached(
             &message(1, i32::MIN),
             &message(1, i32::MAX),

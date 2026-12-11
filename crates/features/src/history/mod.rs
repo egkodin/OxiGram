@@ -8,6 +8,7 @@ use browsing::{
     calendar, chat_search, dates, gestures, jump, pinned, pinned_section, pull_next, scroll_date,
     sponsored, thread_section, top_bar, unread,
 };
+use jiff::ZonedDateTime;
 mod writing;
 use writing::{
     attach, drafts, drop_area, field_bar, schedule_box, send_files_box, send_menu, voice,
@@ -59,7 +60,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use chrono::Local;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, DismissEvent, Entity,
@@ -400,7 +400,7 @@ impl HistoryView {
             }
             &pinned
         };
-        let messages = dates::with_dates(messages, &self.shown, strings(cx), &Local::now());
+        let messages = dates::with_dates(messages, &self.shown, strings(cx), &ZonedDateTime::now());
         if sync::apply(&self.list, &self.shown, &messages) {
             self.shown = messages.into_owned();
             let is_chat = self.section == pinned_section::Section::Chat;
@@ -486,10 +486,10 @@ impl HistoryView {
         }
         let previous = index.checked_sub(1).and_then(|i| self.shown.get(i));
         let next = self.shown.get(last + 1);
-        let now = Local::now();
-        let tz = Local;
-        let day = date_format::day(message.date, &tz);
-        let date_badge = (previous.and_then(|p| date_format::day(p.date, &tz)) != day)
+        let now = ZonedDateTime::now();
+        let tz = now.time_zone();
+        let day = date_format::day(message.date, tz);
+        let date_badge = (previous.and_then(|p| date_format::day(p.date, tz)) != day)
             .then_some(day)
             .flatten()
             .map(|day| self.date_badge(&message, day, &now, cx));
@@ -499,9 +499,9 @@ impl HistoryView {
         }
         let run = Run {
             is_attached_to_previous: !has_unread_bar
-                && previous.is_some_and(|p| layout::is_attached(p, &message, &tz)),
+                && previous.is_some_and(|p| layout::is_attached(p, &message, tz)),
             is_attached_to_next: !self.has_unread_bar(last + 1)
-                && next.is_some_and(|n| layout::is_attached(&message, n, &tz)),
+                && next.is_some_and(|n| layout::is_attached(&message, n, tz)),
         };
         let state = self.store.read(cx).state();
         let author = self.author(state, &message);
@@ -515,7 +515,7 @@ impl HistoryView {
             && message.schedule.is_none();
         let time = match message.schedule {
             Some(model::message::Schedule::WhenOnline) => String::new(),
-            _ => date_format::time(message.date, &tz),
+            _ => date_format::time(message.date, tz),
         };
         let color_index = sender_color(state, &message);
         let reply = message.reply_to.as_ref().map(|reply_to| {

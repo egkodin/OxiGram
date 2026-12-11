@@ -1,9 +1,9 @@
 //! Who reacted to a message, a tab per reaction (`Info::ReactionsList`).
 // shortcut: a layer box, as tdesktop shows the section in a narrow window; moves to the info column with the profile panel (M6).
 
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window, div, prelude::*,
@@ -254,7 +254,7 @@ impl ReactionsBox {
             Sender::User(user) => state
                 .chats()
                 .user(user)
-                .map(|user| status(strings(cx), user, &Local::now())),
+                .map(|user| status(strings(cx), user, &ZonedDateTime::now())),
             Sender::Chat(_) => None,
         };
         let (name, source) = match face {

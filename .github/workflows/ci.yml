@@ -18,19 +18,34 @@ env:
 
 jobs:
   checks:
-    name: fmt, schema, dependencies
+    name: fmt and schema
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --all --check
       - run: scripts/check-td-schema.sh
+      # Informational: duplicated crates, most of them from gpui's tree.
+      - run: cargo tree --locked --workspace --duplicates --edges normal
+
+  dependency-policy:
+    name: Dependency policy (cargo deny)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny,cargo-audit
+          tool: cargo-deny
       - run: cargo deny check
+
+  dependency-audit:
+    name: Dependency audit (cargo audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
       - run: cargo audit
-      # Informational: duplicated crates, most of them from gpui's tree.
-      - run: cargo tree --workspace --duplicates --edges normal
 
   build:
     name: clippy, test, build (${{ matrix.os }})

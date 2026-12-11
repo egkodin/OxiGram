@@ -2,13 +2,13 @@
 //! common (`Info::CommonGroups`), each in a box over the profile.
 // shortcut: every list is rows of the message's preview and date, photos and videos too, where tdesktop draws a grid of thumbnails; add the grid with the media thumbnails.
 
-use chrono::{Local, TimeZone as _};
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
     Window, div,
 };
 use i18n::{Key, key};
+use jiff::tz::TimeZone;
 use model::message::Message;
 use model::profile::SharedMedia;
 use model::{ChatId, RequestError};
@@ -250,10 +250,8 @@ impl ListBox {
 
 // shortcut: day.month.year in every language; use the chat's date badges when the list gets month headers.
 fn date(unix_time: i32) -> String {
-    Local
-        .timestamp_opt(i64::from(unix_time), 0)
-        .single()
-        .map(|date| date.format("%d.%m.%Y").to_string())
+    crate::presentation::date_format::at(i64::from(unix_time), &TimeZone::system())
+        .map(|date| date.strftime("%d.%m.%Y").to_string())
         .unwrap_or_default()
 }
 

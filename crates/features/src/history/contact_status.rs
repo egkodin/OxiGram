@@ -2,9 +2,9 @@
 //! the other side of a new chat (`ContactStatus`).
 
 use crate::presentation::date_format;
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled, Window, div,
@@ -383,14 +383,14 @@ impl HistoryView {
         else {
             return;
         };
-        let now = Local::now();
-        let day = date_format::day(*date, &Local).unwrap_or_else(|| now.date_naive());
+        let now = ZonedDateTime::now();
+        let day = date_format::day(*date, now.time_zone()).unwrap_or_else(|| now.date());
         let when = tr_with(
             cx,
             key::lng_mediaview_date_time,
             &[
                 ("date", &date_format::date_badge(strings(cx), day, &now)),
-                ("time", &date_format::time(*date, &Local)),
+                ("time", &date_format::time(*date, now.time_zone())),
             ],
         );
         let body = bold_fill(

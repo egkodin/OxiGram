@@ -3,9 +3,9 @@
 //! session lives.
 // shortcut: a renamed device shows its new name after a restart, when TDLib reads it; tdesktop re-sends it at once.
 
+use jiff::ZonedDateTime;
 use std::rc::Rc;
 
-use chrono::Local;
 use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement, Render, SharedString, Styled, Task,
     Window, div, prelude::*,
@@ -200,7 +200,8 @@ impl SessionsPage {
         let location = if session.is_current {
             place.clone()
         } else {
-            let date = crate::dialogs::date_text(strings(cx), session.last_active, &Local::now());
+            let date =
+                crate::dialogs::date_text(strings(cx), session.last_active, &ZonedDateTime::now());
             format!("{place} \u{2022} {date}")
         };
         let id = session.id;

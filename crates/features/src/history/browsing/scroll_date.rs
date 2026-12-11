@@ -2,10 +2,12 @@
 //! (`HistoryInner::scrollDateCheck`).
 
 use crate::presentation::date_format;
+use jiff::ZonedDateTime;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, IntoElement, ParentElement as _,
     Pixels, Styled, div,
@@ -37,7 +39,7 @@ enum Visibility {
 pub(in crate::history) struct ScrollDate {
     /// The top message and how far into it the list is scrolled.
     last: Option<(MessageId, Pixels)>,
-    last_day: Option<NaiveDate>,
+    last_day: Option<Date>,
     visibility: Visibility,
     /// Scrolling down keeps the date shown after it crossed into a day.
     is_after_day_crossing: bool,
@@ -49,12 +51,7 @@ pub(in crate::history) struct ScrollDate {
 
 /// "Scheduled for October 28", or "Scheduled until online"
 /// (`ScheduledWidget`'s date service messages).
-fn badge<Tz: TimeZone>(
-    strings: &Strings,
-    message: &Message,
-    day: NaiveDate,
-    now: &DateTime<Tz>,
-) -> String {
+fn badge(strings: &Strings, message: &Message, day: Date, now: &ZonedDateTime) -> String {
     if message.schedule == Some(Schedule::WhenOnline) {
         return strings
             .text(key::lng_scheduled_date_until_online)
@@ -70,8 +67,8 @@ impl HistoryView {
     pub(in crate::history) fn date_badge(
         &self,
         message: &Message,
-        day: NaiveDate,
-        now: &DateTime<chrono::Local>,
+        day: Date,
+        now: &ZonedDateTime,
         cx: &Context<Self>,
     ) -> DateBadge {
         let weak = cx.weak_entity();
@@ -104,7 +101,7 @@ impl HistoryView {
             return;
         };
         let current = (message.id, top.offset_in_item);
-        let day = date_format::day(message.date, &Local);
+        let day = date_format::day(message.date, &TimeZone::system());
         let state = &mut self.scroll_date;
         let previous_day = std::mem::replace(&mut state.last_day, day);
         let previous = state.last.replace(current);
@@ -177,16 +174,16 @@ impl HistoryView {
         };
         let top = self.list.logical_scroll_top();
         let message = self.shown.get(top.item_ix)?;
-        let day = date_format::day(message.date, &Local)?;
+        let day = date_format::day(message.date, &TimeZone::system())?;
         let previous_day = top
             .item_ix
             .checked_sub(1)
             .and_then(|index| self.shown.get(index))
-            .and_then(|previous| date_format::day(previous.date, &Local));
+            .and_then(|previous| date_format::day(previous.date, &TimeZone::system()));
         if previous_day != Some(day) && top.offset_in_item < pills::date_row_height() {
             return None;
         }
-        let badge = self.date_badge(message, day, &Local::now(), cx);
+        let badge = self.date_badge(message, day, &ZonedDateTime::now(), cx);
         let id = ElementId::NamedInteger(
             if is_shown { "date-in" } else { "date-out" }.into(),
             state.shows,

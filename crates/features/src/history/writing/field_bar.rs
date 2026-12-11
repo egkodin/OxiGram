@@ -231,7 +231,7 @@ impl HistoryView {
             .chats()
             .chat(self.chat)
             .is_some_and(|chat| chat.user().is_some() && chat.user() == state.me);
-        let now = i32::try_from(chrono::Utc::now().timestamp()).unwrap_or(i32::MAX);
+        let now = i32::try_from(jiff::Timestamp::now().as_second()).unwrap_or(i32::MAX);
         let last = self.shown.iter().rev().find(|message| {
             message.is_outgoing
                 && message.sending.is_none()

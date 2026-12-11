@@ -1,11 +1,11 @@
 //! A suggestions row and what it shows of its chat.
 
-use chrono::Local;
 use gpui::{
     App, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
     Stateful, StatefulInteractiveElement, Styled, div, prelude::*,
 };
 use i18n::key;
+use jiff::ZonedDateTime;
 use model::ChatId;
 use model::chat::{Chat, ChatKind};
 use model::user::UserKind;
@@ -64,7 +64,7 @@ impl Dialogs {
         } else {
             chat.title.clone().into()
         };
-        let now = Local::now();
+        let now = ZonedDateTime::now();
         let status = if is_self {
             None
         } else if let Some(user) = user {
@@ -85,7 +85,7 @@ impl Dialogs {
             .flatten();
         let is_online = !is_self
             && user.is_some_and(|user| {
-                user.is_online(i32::try_from(now.timestamp()).unwrap_or(i32::MAX))
+                user.is_online(i32::try_from(now.timestamp().as_second()).unwrap_or(i32::MAX))
             });
         (
             Peer {

@@ -1,5 +1,31 @@
 # Progress
 
+## OxiGram 0.1.8
+
+- Includes the desktop stability follow-up below.
+
+## Desktop stability follow-up (2026-12-10)
+
+- A failed download, staging or installer launch offers an explicit retry of
+  the same release. The fallback release link is still available, and no
+  retry starts when the dialog is dismissed.
+- Only a visible, focused main window with the incoming account selected can
+  suppress its notifications. The existing per-account notification delivery
+  and read withdrawal are unchanged.
+- CI runs dependency policy and vulnerability checks in independent jobs.
+  Application date/time code now uses Jiff instead of unsupported Chrono,
+  with tests for DST gaps and repeated clock times and a leap-year scheduling
+  boundary. Chrono still appears through upstream dependencies. `cargo deny`
+  passed without suppressions, and `cargo audit` found no known vulnerabilities
+  in the lockfile but still reported dependency warnings.
+- Linux: formatting, strict app Clippy and 24 app tests passed. The v0.1.6
+  shell installer replaced a disposable copy of the public Linux launcher
+  with the exact v0.1.7 binary; both passed their packaged configuration
+  checks. This exercised the install helper, not the GUI offer or download.
+- Added a reproducible native CPU/RSS sampler and desktop smoke checklist.
+  The cloud display could not create a local socket. Native signed-in metrics,
+  OS notification delivery and Windows/macOS updater smoke tests remain open.
+
 ## OxiGram 0.1.7
 
 - Includes the background, notification and performance changes below.

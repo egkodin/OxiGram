@@ -2,12 +2,12 @@
 //! dragging inside one message selects its text, dragging across messages
 //! selects whole messages, and Ctrl+click (Cmd+click on macOS) toggles one.
 
+use jiff::tz::TimeZone;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use chrono::{Local, TimeZone as _};
 use gpui::{AnyElement, App, Context, Window};
 
 use super::Hit;
@@ -137,11 +137,12 @@ pub(in crate::history) fn copied_text(
             let lines: Vec<String> = selected
                 .iter()
                 .map(|message| {
-                    let date = Local
-                        .timestamp_opt(i64::from(message.date), 0)
-                        .single()
-                        .map(|date| date.format("%d.%m.%y %H:%M").to_string())
-                        .unwrap_or_default();
+                    let date = crate::presentation::date_format::at(
+                        i64::from(message.date),
+                        &TimeZone::system(),
+                    )
+                    .map(|date| date.strftime("%d.%m.%y %H:%M").to_string())
+                    .unwrap_or_default();
                     let text = message_text(message).unwrap_or_default();
                     format!("[{date}] {}: {text}", author(message))
                 })

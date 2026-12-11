@@ -3,9 +3,12 @@
 //! the time; the bell at the top makes it silent, and the dots offer
 //! "Send when online".
 
+use jiff::civil::Date;
+use jiff::civil::Time;
+use jiff::tz::TimeZone;
+use jiff::{Span, ZonedDateTime};
 use std::rc::Rc;
 
-use chrono::{Datelike as _, Local, Months, NaiveDate, NaiveTime, TimeZone as _, Timelike as _};
 use gpui::{
     Anchor, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
@@ -124,18 +127,18 @@ fn correct_time(was: &str, now: &str) -> String {
     }
 }
 
-fn parse_time(text: &str) -> Option<NaiveTime> {
+fn parse_time(text: &str) -> Option<Time> {
     let (hours, minutes) = text.split_once(':')?;
-    NaiveTime::from_hms_opt(hours.parse().ok()?, minutes.parse().ok()?, 0)
+    Time::new(hours.parse().ok()?, minutes.parse().ok()?, 0, 0).ok()
 }
 
-fn time_text(time: NaiveTime) -> String {
+fn time_text(time: Time) -> String {
     format!("{}:{:02}", time.hour(), time.minute())
 }
 
 /// "October 27", with the year when it is not this one (`DayString`).
-fn day_text(strings: &Strings, date: NaiveDate, today: NaiveDate) -> String {
-    let month = strings.text(MONTH_DAYS[date.month0() as usize]);
+fn day_text(strings: &Strings, date: Date, today: Date) -> String {
+    let month = strings.text(MONTH_DAYS[(date.month() - 1) as usize]);
     let day = date.day().to_string();
     if date.year() == today.year() {
         i18n::fill(
@@ -156,20 +159,25 @@ fn day_text(strings: &Strings, date: NaiveDate, today: NaiveDate) -> String {
 
 /// The earliest and latest Unix times a message can go at: from ten
 /// seconds ahead to a year ahead.
-fn bounds(now: i64) -> (i64, i64) {
-    let latest = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .and_then(|time| time.checked_add_months(Months::new(12)))
-        .map_or(now, |time| time.timestamp() - 1);
+fn bounds_in(now: i64, tz: &TimeZone) -> (i64, i64) {
+    let latest = crate::presentation::date_format::at(now, tz)
+        .and_then(|time| {
+            let next_year = time.datetime().checked_add(Span::new().months(12)).ok()?;
+            time.time_zone()
+                .to_ambiguous_zoned_datetime(next_year)
+                .unambiguous()
+                .ok()
+        })
+        .map_or(now, |time| time.timestamp().as_second() - 1);
     (now + MIN_DELAY, latest)
 }
 
-fn local_date(timestamp: i64) -> Option<NaiveDate> {
-    Local
-        .timestamp_opt(timestamp, 0)
-        .single()
-        .map(|time| time.date_naive())
+fn bounds(now: i64) -> (i64, i64) {
+    bounds_in(now, &TimeZone::system())
+}
+
+fn local_date(timestamp: i64) -> Option<Date> {
+    crate::presentation::date_format::at(timestamp, &TimeZone::system()).map(|time| time.date())
 }
 
 struct OpenMenu {
@@ -180,7 +188,7 @@ struct OpenMenu {
 
 struct ScheduleBox {
     kind: SendMenu,
-    date: NaiveDate,
+    date: Date,
     day: Entity<InputField>,
     time: Entity<InputField>,
     sound: Sound,
@@ -206,11 +214,13 @@ impl ScheduleBox {
     /// The chosen moment, if it is a valid time between the bounds.
     fn collect(&self, cx: &App) -> Option<i64> {
         let time = parse_time(self.time.read(cx).text())?;
-        let chosen = Local
-            .from_local_datetime(&self.date.and_time(time))
-            .earliest()?
-            .timestamp();
-        let (min, max) = bounds(Local::now().timestamp());
+        let chosen = crate::presentation::date_format::earliest_in(
+            &TimeZone::system(),
+            self.date.to_datetime(time),
+        )?
+        .timestamp()
+        .as_second();
+        let (min, max) = bounds(ZonedDateTime::now().timestamp().as_second());
         (min..=max).contains(&chosen).then_some(chosen)
     }
 
@@ -238,9 +248,9 @@ impl ScheduleBox {
         (self.on_send)(options, window, cx);
     }
 
-    fn set_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+    fn set_date(&mut self, date: Date, cx: &mut Context<Self>) {
         self.date = date;
-        let text = day_text(strings(cx), date, Local::now().date_naive());
+        let text = day_text(strings(cx), date, ZonedDateTime::now().date());
         self.day.update(cx, |day, cx| day.set_text(&text, None, cx));
     }
 
@@ -249,7 +259,7 @@ impl ScheduleBox {
         let Some(layers) = self.layers.upgrade() else {
             return;
         };
-        let (min, max) = bounds(Local::now().timestamp());
+        let (min, max) = bounds(ZonedDateTime::now().timestamp().as_second());
         let weak = cx.weak_entity();
         let calendar = Calendar {
             highlighted: self.date,
@@ -405,14 +415,15 @@ pub(in crate::history) fn show(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let now = Local::now();
-    let (min, max) = bounds(now.timestamp());
-    let first = (now.timestamp() + DEFAULT_DELAY).clamp(min, max);
-    let first = Local.timestamp_opt(first, 0).single().unwrap_or(now);
-    let date = first.date_naive();
+    let now = ZonedDateTime::now();
+    let (min, max) = bounds(now.timestamp().as_second());
+    let first = (now.timestamp().as_second() + DEFAULT_DELAY).clamp(min, max);
+    let today = now.date();
+    let first = crate::presentation::date_format::at(first, now.time_zone()).unwrap_or(now);
+    let date = first.date();
     let layers_weak = layers.downgrade();
     let view = cx.new(|cx| {
-        let day_text = day_text(strings(cx), date, now.date_naive());
+        let day_text = day_text(strings(cx), date, today);
         let day = cx.new(|cx| {
             let mut day = InputField::new(&SCHEDULE_DATE_FIELD, "", window, cx);
             day.set_text(&day_text, None, cx);
@@ -471,8 +482,8 @@ mod tests {
 
     #[test]
     fn times_parse_only_when_valid() {
-        assert_eq!(parse_time("9:05"), NaiveTime::from_hms_opt(9, 5, 0));
-        assert_eq!(parse_time("23:59"), NaiveTime::from_hms_opt(23, 59, 0));
+        assert_eq!(parse_time("9:05"), Some(Time::constant(9, 5, 0, 0)));
+        assert_eq!(parse_time("23:59"), Some(Time::constant(23, 59, 0, 0)));
         assert_eq!(parse_time("24:00"), None);
         assert_eq!(parse_time("12:"), None);
         assert_eq!(parse_time("12"), None);
@@ -481,26 +492,43 @@ mod tests {
     #[test]
     fn days_name_the_year_only_when_it_is_another() {
         let strings = Strings::english();
-        let today = NaiveDate::from_ymd_opt(2026, 10, 27).expect("a valid date");
-        let next = NaiveDate::from_ymd_opt(2027, 1, 3).expect("a valid date");
+        let today = Date::new(2026, 10, 27).expect("a valid date");
+        let next = Date::new(2027, 1, 3).expect("a valid date");
         assert_eq!(day_text(&strings, today, today), "October 27");
         assert_eq!(day_text(&strings, next, today), "January 3, 2027");
     }
 
     #[test]
+    fn the_year_bound_uses_local_time_and_clamps_february_29() {
+        let tz = TimeZone::get("America/New_York").expect("IANA zone");
+        let at = |year, month, day, hour| {
+            jiff::civil::datetime(year, month, day, hour, 0, 0, 0)
+                .to_zoned_datetime(tz.clone())
+                .expect("valid local time")
+                .timestamp()
+                .as_second()
+        };
+        let now = at(2028, 2, 29, 12);
+        assert_eq!(bounds_in(now, &tz), (now + 10, at(2029, 2, 28, 12) - 1));
+        // A start time that is unambiguous today may land in a DST gap the next year.
+        let now = at(2026, 3, 14, 2);
+        assert_eq!(bounds_in(now, &tz), (now + 10, now));
+    }
+
+    #[test]
     fn the_bounds_run_from_ten_seconds_to_a_year_ahead() {
-        let now = Local
-            .with_ymd_and_hms(2026, 10, 27, 12, 0, 0)
-            .single()
+        let now = jiff::civil::datetime(2026, 10, 27, 12, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::system())
             .expect("an unambiguous time")
-            .timestamp();
+            .timestamp()
+            .as_second();
         let (min, max) = bounds(now);
         assert_eq!(min, now + 10);
-        let year = Local
-            .with_ymd_and_hms(2027, 10, 27, 12, 0, 0)
-            .single()
+        let year = jiff::civil::datetime(2027, 10, 27, 12, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::system())
             .expect("an unambiguous time")
-            .timestamp();
+            .timestamp()
+            .as_second();
         assert_eq!(max, year - 1);
     }
 }

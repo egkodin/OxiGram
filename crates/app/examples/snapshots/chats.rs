@@ -1,9 +1,8 @@
 //! Preset chats for the chat list snapshot: one of each kind of row.
 
+use jiff::{ZonedDateTime, tz::AmbiguousOffset};
 use model::rights::MemberStatus;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-use chrono::{Local, TimeZone as _};
 
 use model::action_bar::ActionBar;
 use model::chat::{Chat, ChatKind, ChatList, Draft, Folder, Position};
@@ -22,11 +21,17 @@ pub(crate) const GIF_BOT: i64 = 7;
 /// Noon today: messages hours "ago" land on the same days whenever the
 /// snapshots run, so date badges stay where the clicks expect them.
 pub(crate) fn now() -> i32 {
-    let noon = Local::now()
-        .date_naive()
-        .and_hms_opt(12, 0, 0)
-        .and_then(|noon| Local.from_local_datetime(&noon).earliest())
-        .map_or_else(clock, |noon| noon.timestamp());
+    let local_now = ZonedDateTime::now();
+    let candidate = local_now
+        .time_zone()
+        .to_ambiguous_zoned_datetime(local_now.date().at(12, 0, 0, 0));
+    let noon = if matches!(candidate.offset(), AmbiguousOffset::Gap { .. }) {
+        clock()
+    } else {
+        candidate
+            .earlier()
+            .map_or_else(|_| clock(), |noon| noon.timestamp().as_second())
+    };
     i32::try_from(noon).unwrap_or(i32::MAX)
 }
 

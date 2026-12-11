@@ -1,8 +1,10 @@
 //! Account-scoped call history from TDLib's call-message search.
 
-use std::{collections::HashSet, fmt, rc::Rc};
+use jiff::ZonedDateTime;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use std::{collections::HashSet, rc::Rc};
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, ParentElement,
@@ -65,7 +67,7 @@ struct Row {
     chat: ChatId,
     id: MessageId,
     date: i32,
-    day: Option<NaiveDate>,
+    day: Option<Date>,
     direction: Direction,
     is_video: bool,
     is_group: bool,
@@ -88,18 +90,15 @@ impl Row {
         }
     }
 
-    fn status<Tz: TimeZone>(&self, strings: &Strings, now: &DateTime<Tz>) -> String
-    where
-        Tz::Offset: fmt::Display,
-    {
-        let today = now.date_naive();
-        let time = date_format::time(self.date, &now.timezone());
+    fn status(&self, strings: &Strings, now: &ZonedDateTime) -> String {
+        let today = now.date();
+        let time = date_format::time(self.date, now.time_zone());
         let date = match self.day {
             Some(day) if day == today => i18n::fill(
                 strings.text(key::lng_call_box_status_today),
                 &[("time", &time)],
             ),
-            Some(day) if day.succ_opt() == Some(today) => i18n::fill(
+            Some(day) if day.tomorrow().ok() == Some(today) => i18n::fill(
                 strings.text(key::lng_call_box_status_yesterday),
                 &[("time", &time)],
             ),
@@ -143,7 +142,7 @@ impl History {
         self.rows.get(index)
     }
 
-    fn append(&mut self, messages: impl IntoIterator<Item = Message>, tz: &impl TimeZone) {
+    fn append(&mut self, messages: impl IntoIterator<Item = Message>, tz: &TimeZone) {
         for message in messages {
             let Content::Call {
                 is_video,
@@ -260,7 +259,7 @@ impl Calls {
                 this.page = match result {
                     Ok(page) => {
                         let old = this.history.len();
-                        this.history.append(page.messages, &Local);
+                        this.history.append(page.messages, &TimeZone::system());
                         this.list.splice(old..old, this.history.len() - old);
                         this.loaded_offsets.insert(offset);
                         match page
@@ -324,7 +323,7 @@ impl Calls {
     fn item(
         &self,
         index: usize,
-        now: &DateTime<Local>,
+        now: &ZonedDateTime,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -459,7 +458,7 @@ impl Render for Calls {
         let width =
             px_of(BOX_WIDE_WIDTH).min((window.viewport_size().width - px(16.0)).max(px(0.0)));
         let weak = cx.weak_entity();
-        let now = Local::now();
+        let now = ZonedDateTime::now();
         let list = list(self.list.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| this.item(index, &now, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
@@ -493,7 +492,6 @@ impl Render for Calls {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{FixedOffset, Utc};
     use model::{UserId, message::Sender};
 
     use super::*;
@@ -518,7 +516,7 @@ mod tests {
 
     #[test]
     fn groups_adjacent_calls_across_pages_without_counting_duplicates() {
-        let local = FixedOffset::east_opt(3 * 3600).unwrap();
+        let local = jiff::tz::offset(3).to_time_zone();
         let midnight = 21 * 3600;
         let mut history = History::default();
         let newest = call(1, 6, midnight + 60, false, false, true);
@@ -554,8 +552,10 @@ mod tests {
     #[test]
     fn formats_today_yesterday_and_older_calls() {
         let strings = Strings::english();
-        let now = Utc.with_ymd_and_hms(2026, 12, 6, 13, 30, 0).unwrap();
-        let date = i32::try_from(now.timestamp()).unwrap();
+        let now = jiff::civil::datetime(2026, 12, 6, 13, 30, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let date = i32::try_from(now.timestamp().as_second()).unwrap();
         let mut history = History::default();
         history.append(
             [
@@ -564,7 +564,7 @@ mod tests {
                 call(1, 2, date - 86_400, false, true, false),
                 call(1, 1, date - 172_800, false, true, false),
             ],
-            &Utc,
+            &TimeZone::UTC,
         );
         let rows = &history.rows;
         assert_eq!(rows[0].label(), key::lng_call_video_incoming);

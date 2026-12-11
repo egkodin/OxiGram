@@ -1,9 +1,9 @@
 //! A user's status line ("online", "last seen 5 minutes ago") and the
 //! order it sorts in (`Data::OnlineText`, `Data::SortByOnlineValue`).
 
-use chrono::{DateTime, Days, TimeZone};
 use gpui::App;
 use i18n::{Strings, key};
+use jiff::ZonedDateTime;
 use model::chat::{Chat, ChatKind};
 use model::user::{User, UserKind, UserStatus};
 
@@ -23,7 +23,7 @@ pub(crate) struct Status {
 }
 
 // shortcut: bots show "bot" only; the active-users count and username suffixes come with bot profiles in M10.
-pub(crate) fn status<Tz: TimeZone>(strings: &Strings, user: &User, now: &DateTime<Tz>) -> Status {
+pub(crate) fn status(strings: &Strings, user: &User, now: &ZonedDateTime) -> Status {
     let offline = |key| Status {
         text: strings.text(key).to_owned(),
         is_online: false,
@@ -33,7 +33,7 @@ pub(crate) fn status<Tz: TimeZone>(strings: &Strings, user: &User, now: &DateTim
         UserKind::Deleted | UserKind::Unknown => return offline(key::lng_status_offline),
         UserKind::Regular => {}
     }
-    let now_unix = now.timestamp();
+    let now_unix = now.timestamp().as_second();
     let was_online = match user.status {
         UserStatus::Online { expires } if i64::from(expires) > now_unix => {
             return Status {
@@ -54,8 +54,8 @@ pub(crate) fn status<Tz: TimeZone>(strings: &Strings, user: &User, now: &DateTim
     }
 }
 
-fn last_seen<Tz: TimeZone>(strings: &Strings, till: i64, now: &DateTime<Tz>) -> String {
-    let ago = now.timestamp() - till;
+fn last_seen(strings: &Strings, till: i64, now: &ZonedDateTime) -> String {
+    let ago = now.timestamp().as_second() - till;
     let count = |key, count: i64| {
         strings
             .plural(key, count)
@@ -68,24 +68,24 @@ fn last_seen<Tz: TimeZone>(strings: &Strings, till: i64, now: &DateTime<Tz>) -> 
     } else if ago / HOUR < HOURS_AGO_LIMIT {
         return count(key::lng_status_lastseen_hours, ago / HOUR);
     }
-    let Some(then) = now.timezone().timestamp_opt(till, 0).single() else {
+    let Some(then) = crate::presentation::date_format::at(till, now.time_zone()) else {
         return strings.text(key::lng_status_offline).to_owned();
     };
     // shortcut: 24-hour time and dd.mm.yy dates, as in the chat list, until the locale formats of M7.
-    let time = then.naive_local().format("%H:%M").to_string();
-    let (then_day, today) = (then.date_naive(), now.date_naive());
+    let time = then.strftime("%H:%M").to_string();
+    let (then_day, today) = (then.date(), now.date());
     if then_day == today {
         i18n::fill(
             strings.text(key::lng_status_lastseen_today),
             &[("time", &time)],
         )
-    } else if then_day.checked_add_days(Days::new(1)) == Some(today) {
+    } else if then_day.tomorrow().ok() == Some(today) {
         i18n::fill(
             strings.text(key::lng_status_lastseen_yesterday),
             &[("time", &time)],
         )
     } else {
-        let date = then.naive_local().format("%d.%m.%y").to_string();
+        let date = then.strftime("%d.%m.%y").to_string();
         i18n::fill(
             strings.text(key::lng_status_lastseen_date),
             &[("date", &date)],
@@ -122,7 +122,7 @@ pub(crate) fn members_status(chat: &Chat, count: Option<i32>, cx: &App) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use chrono::FixedOffset;
+    use jiff::tz::TimeZone;
     use model::UserId;
     use model::user::Badge;
 
@@ -146,9 +146,9 @@ mod tests {
         }
     }
 
-    fn noon() -> DateTime<FixedOffset> {
-        FixedOffset::east_opt(0)
-            .and_then(|zone| zone.with_ymd_and_hms(2026, 3, 10, 12, 0, 0).single())
+    fn noon() -> ZonedDateTime {
+        jiff::civil::datetime(2026, 3, 10, 12, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
             .expect("a valid fixed date")
     }
 
@@ -160,7 +160,8 @@ mod tests {
             status(
                 &strings,
                 &user(UserStatus::Offline {
-                    was_online: i32::try_from(now.timestamp() - seconds_ago).expect("fits"),
+                    was_online: i32::try_from(now.timestamp().as_second() - seconds_ago)
+                        .expect("fits"),
                 }),
                 &now,
             )
@@ -169,7 +170,7 @@ mod tests {
         let online = status(
             &strings,
             &user(UserStatus::Online {
-                expires: i32::try_from(now.timestamp() + 60).expect("fits"),
+                expires: i32::try_from(now.timestamp().as_second() + 60).expect("fits"),
             }),
             &now,
         );
@@ -194,7 +195,7 @@ mod tests {
 
     #[test]
     fn online_sorts_before_recent_before_long_ago() {
-        let now = noon().timestamp();
+        let now = noon().timestamp().as_second();
         let online = sort_value(&user(UserStatus::Online { expires: i32::MAX }), now);
         let recent = sort_value(&user(UserStatus::Recently), now);
         let long_ago = sort_value(&user(UserStatus::Empty), now);

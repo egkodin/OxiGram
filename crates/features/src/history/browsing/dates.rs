@@ -3,11 +3,11 @@
 //! text replaced, so layout, selection and copy agree on one text.
 
 use crate::presentation::date_format;
+use jiff::ZonedDateTime;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use chrono::{DateTime, Datelike as _, TimeZone};
 use i18n::{Key, Strings, key};
 use model::message::{Content, Message};
 use model::text::{DateFormat, EntityKind, FormattedText, Precision};
@@ -36,15 +36,12 @@ const FULL_WEEKDAYS: [Key; 7] = [
 /// A message formatted as it was in `shown` keeps that copy, so the list
 /// does not take it for an edit.
 // shortcut: relative dates refresh when the history changes, not on a timer (`registerFormattedDateUpdate`); with M8 polish.
-pub(in crate::history) fn with_dates<'a, Tz: TimeZone>(
+pub(in crate::history) fn with_dates<'a>(
     messages: &'a [Arc<Message>],
     shown: &[Arc<Message>],
     strings: &Strings,
-    now: &DateTime<Tz>,
-) -> Cow<'a, [Arc<Message>]>
-where
-    Tz::Offset: std::fmt::Display,
-{
+    now: &ZonedDateTime,
+) -> Cow<'a, [Arc<Message>]> {
     if !messages.iter().any(|message| has_dates(message)) {
         return Cow::Borrowed(messages);
     }
@@ -86,14 +83,7 @@ fn has_dates(message: &Message) -> bool {
     })
 }
 
-fn formatted<Tz: TimeZone>(
-    message: &Message,
-    strings: &Strings,
-    now: &DateTime<Tz>,
-) -> Option<Message>
-where
-    Tz::Offset: std::fmt::Display,
-{
+fn formatted(message: &Message, strings: &Strings, now: &ZonedDateTime) -> Option<Message> {
     let text = text_of(message).filter(|_| has_dates(message))?;
     let text = replaced(text, |unix_time, format| {
         self::format(strings, unix_time, format, now)
@@ -155,17 +145,16 @@ fn replaced(text: &FormattedText, shown: impl Fn(i32, DateFormat) -> String) -> 
 }
 
 /// A date as `format` asks, seen from `now`.
-pub(in crate::history) fn format<Tz: TimeZone>(
+pub(in crate::history) fn format(
     strings: &Strings,
     unix_time: i32,
     format: DateFormat,
-    now: &DateTime<Tz>,
-) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
+    now: &ZonedDateTime,
+) -> String {
     match format {
-        DateFormat::Relative => relative(strings, i64::from(unix_time) - now.timestamp()),
+        DateFormat::Relative => {
+            relative(strings, i64::from(unix_time) - now.timestamp().as_second())
+        }
         DateFormat::Absolute {
             time,
             date,
@@ -217,21 +206,18 @@ fn relative(strings: &Strings, delta: i64) -> String {
 
 /// "Mon Oct 27 14:05", "Monday October 27": the parts the format asks for,
 /// in tdesktop's order.
-fn absolute<Tz: TimeZone>(
+fn absolute(
     strings: &Strings,
     unix_time: i32,
     (time, date, has_day_of_week): (Precision, Precision, bool),
-    now: &DateTime<Tz>,
-) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let tz = now.timezone();
-    let Some(moment) = tz.timestamp_opt(i64::from(unix_time), 0).single() else {
+    now: &ZonedDateTime,
+) -> String {
+    let tz = now.time_zone();
+    let Some(moment) = crate::presentation::date_format::at(i64::from(unix_time), tz) else {
         return String::new();
     };
-    let day = moment.date_naive();
-    let weekday = day.weekday().number_from_monday();
+    let day = moment.date();
+    let weekday = u32::from(day.weekday().to_monday_one_offset().unsigned_abs());
     let mut parts = Vec::new();
     if has_day_of_week {
         parts.push(if date == Precision::Long {
@@ -247,34 +233,32 @@ where
     }
     // shortcut: 24-hour times for every locale; locale formats come with M7.
     match time {
-        Precision::Long => parts.push(moment.format("%H:%M:%S").to_string()),
-        Precision::Short => parts.push(date_format::time(unix_time, &tz)),
+        Precision::Long => parts.push(moment.strftime("%H:%M:%S").to_string()),
+        Precision::Short => parts.push(date_format::time(unix_time, tz)),
         Precision::None => {}
     }
     if parts.is_empty() {
         parts.push(date_format::short_date(strings, day, now));
-        parts.push(date_format::time(unix_time, &tz));
+        parts.push(date_format::time(unix_time, tz));
     }
     parts.join(" ")
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::FixedOffset;
+    use jiff::tz::TimeZone;
     use model::text::Entity;
 
     use super::*;
 
-    fn now() -> DateTime<FixedOffset> {
-        FixedOffset::east_opt(0)
-            .expect("UTC is a valid offset")
-            .with_ymd_and_hms(2026, 10, 27, 12, 0, 0)
-            .single()
+    fn now() -> ZonedDateTime {
+        jiff::civil::datetime(2026, 10, 27, 12, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
             .expect("a valid test time")
     }
 
     fn at(delta: i64) -> i32 {
-        i32::try_from(now().timestamp() + delta).expect("fits")
+        i32::try_from(now().timestamp().as_second() + delta).expect("fits")
     }
 
     #[test]

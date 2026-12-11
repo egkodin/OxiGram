@@ -32,6 +32,7 @@ struct Asset {
     digest: Option<String>,
 }
 
+#[derive(Clone)]
 pub(super) struct Update {
     pub(super) version: Version,
     pub(super) page: String,
