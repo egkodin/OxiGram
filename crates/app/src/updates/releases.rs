@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use anyhow::{Context as _, ensure};
+use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
@@ -41,7 +42,26 @@ pub(super) struct Update {
     sha256: [u8; 32],
 }
 
+// Embedded at build time only. Multiple pins allow an overlap during rotation.
+const PUBLIC_KEYS: Option<&str> = option_env!("OXIGRAM_UPDATE_PUBLIC_KEYS");
+
+fn verify_manifest(keys: &str, data: &[u8], signature: &[u8]) -> anyhow::Result<()> {
+    let signature = Signature::from_slice(signature).context("invalid signature size")?;
+    for raw in keys.split(',') {
+        let bytes = digest(raw.trim()).context("invalid update key")?;
+        let key = VerifyingKey::from_bytes(&bytes).context("invalid Ed25519 key")?;
+        if key.verify_strict(data, &signature).is_ok() {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("release signature does not match a trusted publisher")
+}
+
 pub(super) fn check(suffix: &str, current: &Version) -> anyhow::Result<Option<Update>> {
+    let Some(keys) = PUBLIC_KEYS.filter(|keys| !keys.trim().is_empty()) else {
+        tracing::info!("automatic updates disabled: no publisher key in build");
+        return Ok(None);
+    };
     let feed = tempfile::NamedTempFile::new()?;
     download(RELEASES, feed.path(), MAX_FEED, 15)?;
     let mut bytes = Vec::new();
@@ -53,7 +73,15 @@ pub(super) fn check(suffix: &str, current: &Version) -> anyhow::Result<Option<Up
         "release feed exceeded its size limit"
     );
     let releases = serde_json::from_slice(&bytes).context("reading the GitHub release feed")?;
-    Ok(select(releases, suffix, current))
+    let selected = select(releases, suffix, current);
+    if let Some(update) = &selected {
+        let file = tempfile::NamedTempFile::new()?;
+        download(&format!("{}.sig", update.url), file.path(), 64, 15)?;
+        let mut bytes = Vec::new();
+        File::open(file.path())?.take(65).read_to_end(&mut bytes)?;
+        verify_manifest(keys, update.manifest().as_bytes(), &bytes)?;
+    }
+    Ok(selected)
 }
 
 fn select(releases: Vec<Release>, suffix: &str, current: &Version) -> Option<Update> {
@@ -88,6 +116,16 @@ fn select(releases: Vec<Release>, suffix: &str, current: &Version) -> Option<Upd
 }
 
 impl Update {
+    fn manifest(&self) -> String {
+        use std::fmt::Write as _;
+        let mut data = format!("OxiGram-update-v1\n{}\n{}\n", self.url, self.size);
+        for b in self.sha256 {
+            write!(data, "{b:02x}").expect("writing to String");
+        }
+        data.push('\n');
+        data
+    }
+
     pub(super) fn download(&self, path: &Path) -> anyhow::Result<File> {
         download(&self.url, path, self.size, 300)?;
         let mut file = File::open(path)?;
@@ -175,6 +213,39 @@ mod tests {
                 digest: Some(format!("sha256:{}", "ab".repeat(32))),
             }],
         }
+    }
+
+    #[test]
+    fn signature_binds_version_target_size_and_checksum() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let public = key
+            .verifying_key()
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let mut update = select(
+            vec![release("v2.0.0", false, false)],
+            SUFFIX,
+            &Version::new(1, 0, 0),
+        )
+        .unwrap();
+        let data = update.manifest();
+        let sig = key.sign(data.as_bytes()).to_bytes();
+        verify_manifest(&public, data.as_bytes(), &sig).unwrap();
+        assert!(verify_manifest("", data.as_bytes(), &sig).is_err());
+        assert!(verify_manifest(&"ab".repeat(32), data.as_bytes(), &sig).is_err());
+        assert!(verify_manifest(&public, data.as_bytes(), &sig[..63]).is_err());
+        for altered in [
+            data.replace("linux", "windows"),
+            data.replace("2.0.0", "3.0.0"),
+            data.replace("128", "129"),
+        ] {
+            assert!(verify_manifest(&public, altered.as_bytes(), &sig).is_err());
+        }
+        update.sha256[0] ^= 1;
+        assert!(verify_manifest(&public, update.manifest().as_bytes(), &sig).is_err());
     }
 
     #[test]

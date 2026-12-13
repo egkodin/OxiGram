@@ -115,11 +115,13 @@ impl Runtime {
     #[must_use]
     pub fn create_client(&self) -> (Client, Updates) {
         let id = td_sys::create_client_id();
-        let (sender, receiver) = mpsc::unbounded();
+        let (sender, receiver) = mailbox();
+        let overloaded = sender.overloaded.clone();
         self.shared.lock_clients().insert(id, sender);
         self.shared.clients_changed.notify_one();
         let client = Client {
             id,
+            overloaded,
             shared: Arc::clone(&self.shared),
         };
         // TDLib starts an instance only on its first request (`td_create_client_id`),
@@ -128,7 +130,7 @@ impl Runtime {
         drop(client.send(&GetOption {
             name: "version".to_owned(),
         }));
-        (client, Updates(receiver))
+        (client, receiver)
     }
 }
 
@@ -163,10 +165,15 @@ impl Stopper {
 #[derive(Debug, Clone)]
 pub struct Client {
     id: ClientId,
+    overloaded: Arc<AtomicBool>,
     shared: Arc<Shared>,
 }
 
 impl Client {
+    pub fn overloaded(&self) -> bool {
+        self.overloaded.load(Ordering::Acquire)
+    }
+
     /// The TDLib instance that owns this client's file identifiers.
     #[must_use]
     pub fn id(&self) -> ClientId {
@@ -219,16 +226,77 @@ impl Client {
     }
 }
 
-/// Updates of one client, in TDLib's order. Ends after
-/// `authorizationStateClosed` or when the runtime stops.
+// A stalled UI must neither exhaust memory nor stall the shared receive
+// thread. On overload close only that TDLib client and rebuild its state
+// from the local database. Never resume a partial stream.
+const BACKLOG_LIMIT: usize = 8192;
+const WIRE_BUDGET: u64 = 16 << 20;
+
 #[derive(Debug)]
-pub struct Updates(mpsc::UnboundedReceiver<Update>);
+struct Mailbox {
+    sender: mpsc::Sender<(Update, u64)>,
+    bytes: Arc<AtomicU64>,
+    overloaded: Arc<AtomicBool>,
+}
+
+/// Updates of one client, in TDLib order.
+#[derive(Debug)]
+pub struct Updates {
+    receiver: mpsc::Receiver<(Update, u64)>,
+    bytes: Arc<AtomicU64>,
+}
+
+fn mailbox() -> (Mailbox, Updates) {
+    let (sender, receiver) = mpsc::channel(BACKLOG_LIMIT);
+    let bytes = Arc::new(AtomicU64::new(0));
+    (
+        Mailbox {
+            sender,
+            bytes: bytes.clone(),
+            overloaded: Arc::default(),
+        },
+        Updates { receiver, bytes },
+    )
+}
+
+impl Mailbox {
+    /// True exactly once if the client needs a controlled restart.
+    fn push(&mut self, update: Update, wire: u64) -> bool {
+        if self.overloaded.load(Ordering::Acquire) {
+            return false;
+        }
+        let queued = self.bytes.fetch_add(wire, Ordering::Relaxed);
+        // Allow one valid large object through an otherwise empty queue.
+        if queued == 0 || queued.saturating_add(wire) <= WIRE_BUDGET {
+            match self.sender.try_send((update, wire)) {
+                Ok(()) => return false,
+                Err(error) if error.is_disconnected() => {
+                    self.bytes.fetch_sub(wire, Ordering::Relaxed);
+                    return false;
+                }
+                Err(_) => {}
+            }
+        }
+        self.bytes.fetch_sub(wire, Ordering::Relaxed);
+        self.overloaded.store(true, Ordering::Release);
+        true
+    }
+
+    fn finish(self, update: Update) {
+        // A new Sender owns a reserved slot, even at the backlog limit.
+        let _ = self.sender.clone().try_send((update, 0));
+    }
+}
 
 impl futures_core::Stream for Updates {
     type Item = Update;
-
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Update>> {
-        Pin::new(&mut self.0).poll_next(cx)
+        Pin::new(&mut self.receiver).poll_next(cx).map(|item| {
+            item.map(|(update, wire)| {
+                self.bytes.fetch_sub(wire, Ordering::Relaxed);
+                update
+            })
+        })
     }
 }
 
@@ -239,7 +307,7 @@ struct Shared {
     next_extra: AtomicU64,
     pending: Mutex<HashMap<u64, Pending>>,
     /// Open clients; a client is removed once TDLib reports it closed.
-    clients: Mutex<HashMap<ClientId, mpsc::UnboundedSender<Update>>>,
+    clients: Mutex<HashMap<ClientId, Mailbox>>,
     clients_changed: Condvar,
     /// The receive thread, until a [`Stopper`] joins it.
     thread: Mutex<Option<thread::JoinHandle<()>>>,
@@ -278,9 +346,7 @@ impl Shared {
         self.pending.lock().expect("pending-request lock poisoned")
     }
 
-    fn lock_clients(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<ClientId, mpsc::UnboundedSender<Update>>> {
+    fn lock_clients(&self) -> std::sync::MutexGuard<'_, HashMap<ClientId, Mailbox>> {
         self.clients.lock().expect("client lock poisoned")
     }
 
@@ -336,12 +402,18 @@ impl Shared {
             let mut pending = self.lock_pending();
             let mut clients = self.lock_clients();
             if let Some(sender) = clients.remove(&client) {
-                drop(sender.unbounded_send(update));
+                sender.finish(update);
             }
             pending.retain(|_, pending| pending.client != client);
-        } else if let Some(sender) = self.lock_clients().get(&client) {
-            // A send error means the app stopped listening; nothing to do.
-            drop(sender.unbounded_send(update));
+        } else {
+            let restart = self
+                .lock_clients()
+                .get_mut(&client)
+                .is_some_and(|queue| queue.push(update, object.len() as u64));
+            if restart {
+                tracing::warn!("update backlog full; resynchronizing this client");
+                td_sys::send(client, c"{\"@type\":\"close\"}");
+            }
         }
     }
 
@@ -412,6 +484,21 @@ mod tests {
     }
 
     #[test]
+    fn a_full_mailbox_requests_exactly_one_resync_and_keeps_close() {
+        let (mut queue, mut updates) = mailbox();
+        let event = || {
+            serde_json::from_str::<Update>(r#"{"@type":"updateOption","name":"seq","value":{"@type":"optionValueInteger","value":"1"}}"#).unwrap()
+        };
+        assert!(!queue.push(event(), WIRE_BUDGET));
+        assert!(queue.push(event(), 1));
+        assert!(!queue.push(event(), 1));
+        queue.finish(serde_json::from_str(r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateClosed"}}"#).unwrap());
+        assert!(updates.next().now_or_never().unwrap().is_some());
+        assert_eq!(updates.bytes.load(Ordering::Relaxed), 0);
+        check_closed(&mut updates);
+    }
+
+    #[test]
     fn stalled_account_keeps_order_without_delaying_another_reply_or_close() {
         let (done, finished) = std::sync::mpsc::channel();
         thread::spawn(move || {
@@ -424,8 +511,8 @@ mod tests {
     }
 
     fn dispatch_with_a_stalled_account() {
-        let (slow, slow_updates) = mpsc::unbounded();
-        let (other, other_updates) = mpsc::unbounded();
+        let (slow, slow_updates) = mailbox();
+        let (other, mut other_updates) = mailbox();
         let (reply, response) = oneshot::channel();
         let (pending_at_close, canceled) = oneshot::channel();
         let shared = Shared {
@@ -471,10 +558,10 @@ mod tests {
             reply_json
         );
         assert!(canceled.now_or_never().unwrap().is_err());
-        check_closed(&mut Updates(other_updates));
+        check_closed(&mut other_updates);
 
         close(1);
-        let mut updates = Updates(slow_updates);
+        let mut updates = slow_updates;
         for expected in 0..BACKLOG {
             let Some(Update::Option(update)) = updates.next().now_or_never().unwrap() else {
                 panic!("missing update {expected}");

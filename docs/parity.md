@@ -424,7 +424,7 @@ is the definition of done: oxigram is finished when every row is `done`, or
 | settings | Calls settings: devices, peer-to-peer, accept calls on this device | M12 | in progress | snapshot 335: "Speakers and Camera" with "Output device" and "Input device" (the chosen name or "Default") that open tdesktop's chooser (Default and the system's devices from cpal, a radio applies at once, OK closes); the choice is saved in settings.json and voice messages, music and video sound play through it, voice messages record from the chosen microphone (both fall back to the system's when it is unplugged); "Accept calls on this device" reads and sets this session's `can_accept_calls` (`toggleSessionCanAcceptCalls`); "Open system sound preferences" opens macOS Sound settings; not verified live yet (live test 42); no microphone level test, separate call devices or camera section until calls (M12); peer-to-peer is in Privacy and Security |
 | settings | Keyboard shortcuts page | M8 | todo | |
 | settings | Experimental settings | M14 | todo | |
-| settings | Local passcode and auto-lock timer | M7 | todo | |
+| settings | Local passcode and auto-lock timer | M7 | in progress | GPUI keyboard test covers creation and unlock. Fixed five-minute idle interval, configurable delay and live verification pending. |
 | settings | Ask a question (support chat) and FAQ link | M6 | in progress | The main page's FAQ row opens the FAQ link; "Ask a Question" opens tdesktop's confirmation (`OpenAskQuestionConfirm`): "Ask a Volunteer" opens the support chat (`getSupportUser`, `createPrivateChat`; nothing is sent), "Telegram FAQ" opens the FAQ link. Not verified live |
 | settings | Telegram features page link and About box | M6 | todo | |
 | settings | Default interface for chats: one-column, two-column preferences | M2 | todo | |
@@ -455,7 +455,7 @@ is the definition of done: oxigram is finished when every row is `done`, or
 | window | Chat switcher (Ctrl+Tab) | M8 | todo | |
 | window | Media preview on hover (stickers, GIFs) | M5 | in progress | Saved GIF tiles and installed TGS stickers animate on hover. Sticker video previews and live verification remain open. |
 | window | Separate windows per chat, restored on restart | M8 | todo | |
-| window | Lock screen (passcode) | M7 | todo | |
+| window | Lock screen (passcode) | M7 | in progress | Startup and close lock policy, hidden notification previews, offline verifier tests. Native account checks pending. |
 | window | Set up a login email when the server asks for it | M6 | todo | |
 | window | Toasts and layer boxes with the tdesktop look | M2 | in progress | snapshots: boxes (M1, M2) and the archive toast (26), centered, fading in 200 ms, out 1 s after its duration (`features::toast`); one toast at a time where tdesktop stacks them; no icon or link toasts yet; not verified: no API credentials yet, so no live account |
 
@@ -487,7 +487,7 @@ is the definition of done: oxigram is finished when every row is `done`, or
 | core | Accessibility: screen readers through AccessKit | M8 | todo | |
 | core | IME for CJK and other input methods | M8 | todo | |
 | core | HiDPI and fractional scaling | M8 | todo | |
-| core | Application update check and install for oxigram releases | M8 | todo | |
+| core | Application update check and install for oxigram releases | M8 | in progress | Ed25519 manifest, newer-version and layout checks. Published signed update and restart pending. |
 | core | Crash report window | — | not applicable | Uploads Telegram Desktop crash dumps to Telegram's own crash server |
 | core | "What's new" changelog messages after an update | — | not applicable | Describe Telegram Desktop's own releases |
 | core | Linux protected install (updater privilege split) | — | not applicable | Part of Telegram Desktop's own updater |

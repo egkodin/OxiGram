@@ -17,6 +17,17 @@ pub(crate) const DATABASE_DIR: &str = "tdata";
 pub(crate) const FILES_DIR: &str = "files";
 pub(crate) const LANGUAGE_PACKS: &str = "langpack.sqlite";
 
+/// Restrict newly created profile paths without chmod on a caller's data root.
+pub(crate) fn create_private(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(dir)
+}
+
 /// The per-user data directory: Application Support on macOS, `%APPDATA%`
 /// on Windows, `$XDG_DATA_HOME` elsewhere.
 pub(crate) fn data_dir(environment: Environment) -> anyhow::Result<PathBuf> {

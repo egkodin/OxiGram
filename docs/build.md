@@ -81,6 +81,30 @@ credentials and start the client:
 )
 ```
 
+## Local profiles and lock
+
+Each account needs access to its system credential store (macOS Keychain,
+Windows Credential Manager or an unlocked Secret Service on Linux). OxiGram
+stores a random lookup ID alongside the account and a separate 32-byte TDLib
+database key in that store. When migrating a legacy profile, the client tries
+the new key first. Only the pending migration may retry the old empty key.
+It changes the key once authorized, before displaying the signed-in view.
+A pending marker survives interruption, so the next start tries the saved key
+first again. Keep the profile, its marker and its credential together. A lost
+key cannot be regenerated from the account folder. If opening fails, check
+the vault and permissions, then restart. Preserve the old directory if a new
+login in an empty profile becomes necessary.
+
+To enable the local screen lock, open **Settings → Privacy and Security →
+Local Passcode**. Enter at least eight characters twice. This protects the UI
+at startup, on window close and after five minutes without keyboard, click or
+scroll activity. It hides names and previews on new notifications. Use the same
+setting and the current code to disable it. The code verifier lives in
+`local-lock` and is separate from the key in the system store. The client can
+still sync while locked. The lock does not defend against someone with write
+access to the profile. Use OS disk encryption for downloaded media, settings,
+local backups and other files outside TDLib's database encryption.
+
 ## Package a release
 
 Maintainers can select **Actions → CI → Run workflow** to build one
@@ -93,7 +117,7 @@ repository secrets and runs an offline launch check before uploading each file.
 | Windows x86-64 | `OxiGram-<version>-windows-x86_64.zip` | `OxiGram-<version>-windows-x86_64.exe` |
 | macOS Apple silicon | `OxiGram-<version>-macos-arm64-app.zip` | `OxiGram.app` |
 
-Attach the three ZIPs to the release. Preserve executable permissions and
+Attach the three ZIPs and their matching detached signatures to the release. Preserve executable permissions and
 use the signed `OxiGram.app` bundle from the macOS release build, not its
 outer launcher. Use a tag of the form `v<version>` that matches the version in `Cargo.toml`. macOS builds are ad-hoc signed. The Windows and Linux
 launchers unpack bundled libraries to a private temporary directory and
@@ -134,7 +158,43 @@ Close the main window to keep OxiGram running. Use the tray or macOS menu bar ic
 
 ## Updates
 
-Release builds check GitHub Releases about 20 seconds after launch and once a day while running. **Update and Restart** verifies the release ZIP before replacing the local app or executable. Install into a writable directory. On Linux, updates use system `curl` for HTTPS. If your installation predates ZIP updates or uses a different package layout, install the latest ZIP manually. Set `OXIGRAM_DISABLE_UPDATES=1` to disable checks.
+### Publisher setup
+
+Use OpenSSL 3 on an offline signing machine. Keep the signing key and backup
+outside the checkout. Generate it once in a new private directory and export
+only the public key to the build environment.
+
+```bash
+umask 077
+openssl genpkey -algorithm ED25519 -aes-256-cbc -out publisher.pem
+openssl pkey -in publisher.pem -pubout -outform DER | tail -c 32 | xxd -p -c 64
+```
+
+Set `OXIGRAM_UPDATE_PUBLIC_KEYS` at build time to the printed hex value or a
+comma-separated list. The manual CI build reads this repository variable.
+No key disables automatic updates. For rotation, ship a transition release
+containing both public keys, signed by the old one. After clients migrate,
+sign with the new key and retire the old pin. Clients that skip the transition
+may need a manual install. For Developer ID builds, set the build variable
+`OXIGRAM_MACOS_TEAM_ID` to the expected ten-character Apple team ID and sign the
+app with that identity before archiving it. This additional check rejects ad hoc
+signatures. Leave the team variable unset for the default ad hoc build.
+
+Run the signer once per final archive, using the exact names above.
+
+```bash
+bash scripts/sign-update.sh OxiGram-1.2.3-linux-x86_64.zip /private/path/publisher.pem
+```
+
+The neighboring `.zip.sig` holds the raw Ed25519 signature over the release
+URL (including tag, target and filename), byte count and SHA-256 digest.
+Changing or repacking a ZIP requires a new signature. Upload matching pairs
+before publishing. A missing or invalid signature prevents installation.
+The embedded publishing key is independent of the GitHub release feed.
+
+### Client behavior
+
+Release builds with a publisher key check GitHub Releases about 20 seconds after launch and once a day while running. **Update and Restart** verifies the release ZIP before replacing the local app or executable. Install into a writable directory. On Linux, updates use system `curl` for HTTPS. If your installation predates ZIP updates or uses a different package layout, install the latest ZIP manually. Set `OXIGRAM_DISABLE_UPDATES=1` to disable checks.
 
 ## Development
 

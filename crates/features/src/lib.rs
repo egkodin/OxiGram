@@ -8,7 +8,7 @@ pub mod settings;
 pub(crate) use chat_list::{contacts_box, dialogs, recipients_box};
 mod overlay;
 pub use overlay::{boxes, layers, toast};
-pub(crate) use overlay::{connecting, launch, payments, peer_list, peer_menu};
+pub(crate) use overlay::{connecting, launch, passcode, payments, peer_list, peer_menu};
 mod playback;
 pub(crate) use playback::{player, speed};
 mod media_support;
@@ -60,6 +60,27 @@ pub fn init(cx: &mut App) {
     history::bind_keys(cx);
     intro::bind_keys(cx);
     main_view::bind_keys(cx);
+}
+
+/// Restore local access policy before starting any accounts.
+pub fn load_profile(path: std::path::PathBuf, cx: &mut App) {
+    account::lock::init(path.with_file_name("local-lock"), cx);
+    settings::load(path, cx);
+}
+
+/// Keep stored preferences unchanged while concealing locked notifications.
+#[must_use]
+pub fn notification_settings(cx: &App) -> settings::Notify {
+    let mut settings = settings::notify(cx);
+    if account::lock::locked(cx) {
+        settings.view = settings::NotifyView::Nothing;
+    }
+    settings
+}
+
+/// A close request may minimize the window on desktops without a tray.
+pub fn lock_profile(cx: &mut App) {
+    account::lock::lock(cx);
 }
 
 /// Releases render history after the last window and its GPU atlas are gone.

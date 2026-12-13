@@ -21,7 +21,7 @@ use image::{Frame, RgbaImage, imageops::FilterType};
 /// Prepared images kept: a few screens of chat list and history userpics.
 const CAPACITY: usize = 512;
 /// Pixel buffers only. The atlas has its own storage for the same images.
-const PIXEL_BUDGET: usize = 24_000_000;
+const PIXEL_BUDGET: usize = crate::pixel_budget::AVATARS;
 /// Keep the visible working set even when it temporarily exceeds the budget.
 const KEEP: Duration = Duration::from_secs(1);
 /// The wait before decoding a failed file again, doubling up to the cap.

@@ -107,3 +107,28 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Keep the rendering path optimized for speed and compact the cold dependencies.
+[profile.release.package."*"]
+opt-level = "s"
+
+[profile.release.package.td-api]
+opt-level = "s"
+
+[profile.release.package.gpui]
+opt-level = 3
+
+[profile.release.package.gpui_macos]
+opt-level = 3
+
+[profile.release.package.gpui_linux]
+opt-level = 3
+
+[profile.release.package.gpui_windows]
+opt-level = 3
+
+[profile.release.package.gpui_wgpu]
+opt-level = 3
+
+[profile.release.package.tlottie]
+opt-level = 3

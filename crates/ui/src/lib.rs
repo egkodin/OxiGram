@@ -1,6 +1,14 @@
 //! oxigram's widgets. Each one follows a lib_ui widget of Telegram Desktop and
 //! takes its sizes and colors from the matching `style` struct.
 
+/// Soft budgets for decoded images. Visible surfaces and GPU copies are separate.
+pub mod pixel_budget {
+    pub const TOTAL: usize = 48 << 20;
+    pub const AVATARS: usize = 8 << 20;
+    pub const ANIMATIONS: usize = 12 << 20;
+    pub const PHOTOS: usize = TOTAL - AVATARS - ANIMATIONS;
+}
+
 pub mod anim;
 mod controls;
 mod font;

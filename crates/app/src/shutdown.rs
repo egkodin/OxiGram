@@ -88,11 +88,13 @@ pub(crate) fn init(cx: &mut App, stopper: Option<tg::Stopper>) {
     set_menus(cx);
     cx.observe_global::<features::Lang>(set_menus).detach();
     cx.on_app_quit(|cx| {
+        let saved = features::settings::flush(cx);
         let shutdown = cx.global::<Shutdown>();
         let stopper = shutdown.stopper.clone();
         let closed = stopper.as_ref().map(|_| shutdown.close_all());
         let executor = cx.background_executor().clone();
         async move {
+            saved.await;
             if let (Some(closed), Some(stopper)) = (closed, stopper) {
                 closed.await;
                 tracing::info!("TDLib closed");
@@ -169,6 +171,7 @@ pub(crate) fn quit(cx: &mut App) {
                 .spawn(async move { stopper.stop() })
                 .await;
         }
+        cx.update(features::settings::flush).await;
         cx.update(|cx| {
             let shutdown = cx.global_mut::<Shutdown>();
             shutdown.stopper = None;

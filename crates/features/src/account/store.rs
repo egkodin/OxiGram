@@ -208,6 +208,7 @@ impl Store {
             return;
         };
         let task = spawn(self.session.download_whole_file(file, priority), cx);
+        let client = self.session.client_id();
         cx.spawn(async move |this, cx| {
             let done = match task.await {
                 Ok(loaded) if loaded.path.is_some() => Some(loaded),
@@ -219,6 +220,9 @@ impl Store {
             };
             if let Some(loaded) = done {
                 let _ = this.update(cx, |this, cx| {
+                    if this.session.client_id() != client {
+                        return;
+                    }
                     if let Some(userpic) = this.userpics.get_mut(&file) {
                         *userpic = Userpic::Complete;
                     }
@@ -228,6 +232,9 @@ impl Store {
             }
             cx.background_executor().timer(pause).await;
             let _ = this.update(cx, |this, cx| {
+                if this.session.client_id() != client {
+                    return;
+                }
                 if let Some(userpic) = this.userpics.get_mut(&file) {
                     userpic.retry_after_failure();
                 }
@@ -265,6 +272,7 @@ impl Store {
         }
         let task = spawn(fetch_emoji(self.session.clone(), key.clone()), cx);
         let key = key.clone();
+        let client = self.session.client_id();
         cx.spawn(async move |this, cx| {
             let emoji = match task.await {
                 Ok(emoji) => emoji,
@@ -274,6 +282,9 @@ impl Store {
                 }
             };
             let _ = this.update(cx, |this, cx| {
+                if this.session.client_id() != client {
+                    return;
+                }
                 let loaded = emoji.is_some();
                 this.emoji.finish(key, emoji, Instant::now());
                 if loaded {
@@ -297,9 +308,13 @@ impl Store {
         self.reaction_animations.insert(emoji.to_owned(), None);
         let task = spawn(self.session.emoji_reaction(emoji.to_owned()), cx);
         let emoji = emoji.to_owned();
+        let client = self.session.client_id();
         cx.spawn(async move |this, cx| match task.await {
             Ok(animations) => {
                 let _ = this.update(cx, |this, cx| {
+                    if this.session.client_id() != client {
+                        return;
+                    }
                     this.reaction_animations.insert(emoji, Some(animations));
                     cx.notify();
                 });
@@ -348,7 +363,7 @@ impl Store {
     /// Switches to a new TDLib client after the old one closed (log out, or
     /// leaving QR login for a phone number).
     pub fn replace_session(&mut self, session: Session, cx: &mut Context<Self>) {
-        self.session = session;
+        *self = Self::new(session, self.environment);
         cx.notify();
     }
 
@@ -393,6 +408,12 @@ impl Store {
 
     pub fn close_chat(&mut self, key: Key, cx: &mut Context<Self>) {
         self.state.close_history(key);
+        if self.userpics.len() > 4096 {
+            self.userpics.retain(|file, slot| {
+                matches!(slot, Userpic::Loading(_)) || self.state.chats().file(*file).is_some()
+            });
+            self.userpics.shrink_to(2048);
+        }
         cx.notify();
         if !self.state.is_chat_open(key.chat) {
             log_failure(
@@ -414,6 +435,10 @@ impl Store {
         cx.notify();
     }
 
+    pub(crate) fn trim_history(&mut self, key: Key, anchor: MessageId) {
+        self.state.trim_history(key, anchor);
+    }
+
     pub fn clear_history(&mut self, key: Key, cx: &mut Context<Self>) {
         self.state.clear_history(key);
         cx.notify();
@@ -427,6 +452,10 @@ impl Store {
     pub fn set_scheduled(&mut self, key: Key, messages: Vec<Message>, cx: &mut Context<Self>) {
         self.state.set_scheduled(key, messages);
         cx.notify();
+    }
+
+    pub(crate) fn request_reference(&mut self, key: Key, chat: ChatId, id: MessageId) {
+        self.state.request_reference(key, chat, id);
     }
 
     pub fn add_reference(&mut self, key: Key, message: Message, cx: &mut Context<Self>) {

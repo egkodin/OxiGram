@@ -189,16 +189,31 @@ impl Package {
         fs::remove_file(archive_path)?;
 
         #[cfg(target_os = "macos")]
-        ensure!(
-            quiet_command("/usr/bin/codesign")
-                .args(["--verify", "--deep", "--strict"])
-                .arg(&incoming)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()?
-                .success(),
-            "the downloaded app failed its code-signature check"
-        );
+        {
+            let mut verify = quiet_command("/usr/bin/codesign");
+            verify.args(["--verify", "--deep", "--strict"]);
+            if let Some(team) = option_env!("OXIGRAM_MACOS_TEAM_ID").filter(|id| !id.is_empty()) {
+                ensure!(
+                    team.len() == 10
+                        && team
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+                    "invalid macOS publisher team"
+                );
+                verify.arg(format!(
+                    r#"-R=anchor apple generic and certificate leaf[subject.OU] = "{team}""#
+                ));
+            }
+            ensure!(
+                verify
+                    .arg(&incoming)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()?
+                    .success(),
+                "the downloaded app failed its code-signature check"
+            );
+        }
 
         ensure!(
             quiet_command(executable)

@@ -68,6 +68,10 @@ pub struct Parameters {
 pub struct RequestError(#[from] TdError);
 
 impl RequestError {
+    pub fn invalid_database_key(&self) -> bool {
+        matches!(self.0, TdError::Td { code: 401, .. })
+    }
+
     /// Server details for a local error dialog. They can contain private data.
     #[must_use]
     pub fn user_message(&self) -> String {
@@ -97,6 +101,10 @@ impl Session {
     }
 
     #[must_use]
+    pub fn overloaded(&self) -> bool {
+        self.client.overloaded()
+    }
+
     pub fn client_id(&self) -> ClientId {
         self.client.id()
     }
@@ -111,6 +119,7 @@ impl Session {
     pub fn set_parameters(
         &self,
         parameters: &Parameters,
+        key: &Secret,
     ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
         let target = self.set_option("localization_target", "tdesktop");
         let database = self.set_option(
@@ -129,8 +138,7 @@ impl Session {
                 use_test_dc: parameters.environment == Environment::Test,
                 database_directory: parameters.database_directory.clone(),
                 files_directory: parameters.files_directory.clone(),
-                // shortcut: unencrypted like tdesktop without a passcode; the local passcode (M6) sets a key.
-                database_encryption_key: String::new(),
+                database_encryption_key: key.expose().to_owned(),
                 use_file_database: true,
                 use_chat_info_database: true,
                 use_message_database: true,
@@ -154,6 +162,16 @@ impl Session {
             }
             Ok(())
         }
+    }
+
+    pub async fn encrypt_database(&self, key: &Secret) -> Result<(), RequestError> {
+        done(
+            self.client
+                .request(&td_api::functions::SetDatabaseEncryptionKey {
+                    new_encryption_key: key.expose().to_owned(),
+                })
+                .await,
+        )
     }
 
     /// Sets a string option, such as `language_pack_id`.

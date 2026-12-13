@@ -21,6 +21,56 @@ record physical footprint separately from RSS if using Instruments. Use the
 same account, display setup, and workload for before/after comparisons.
 A GUI-only or synthetic measurement does not establish a signed-in memory cap.
 
+## Offline follow-up (2026-12-13)
+
+Apple M4, macOS 27.2 arm64, Rust 1.99.1, OxiGram 0.1.8 working tree.
+The release used runtime shaders and static FFmpeg 9.0.2. The synthetic
+`history-perf` fixture opened 10,000 messages in a 1000 × 800 window, scrolled
+at 3,000 px/s for 60 s and injected 50 older messages. The frame log uses
+`ZED_MEASUREMENTS=1`. The process sampler ran for 50 s starting six seconds
+after launch. CPU is the mean as a fraction of one core. RSS uses decimal MB.
+A separate release build ran during the scroll samples.
+
+| Run | Frame preparation p50 / p99 / max, ms | Interval p99, ms | Late | CPU | Median / peak RSS, MB | History pixels changed on prepend |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.12 / 1.96 / 4.85 | 10.33 | 0 | 19.12% | 150.04 / 150.19 | 0 |
+| 2 | 1.12 / 1.94 / 5.14 | 10.31 | 0 | 19.06% | 149.73 / 149.88 | 0 |
+| 3 | 1.24 / 2.08 / 5.36 | 10.33 | 0 | 21.18% | 149.50 / 149.77 | 0 |
+
+Before these changes, three runs on this Mac used 18.06–19.76% CPU and
+149.95–149.98 MB median RSS. The original runs used an older local FFmpeg
+cache. No video was played. The scrolling results do not establish an
+improvement in CPU or RSS. The frame interval p99 rose from about 9.3 to
+10.3 ms. All three runs produced 7,200 frames each with zero late frames.
+A trial optimizing everything for size reached
+32.51% CPU and 5.50 ms p99 preparation. The retained release profile keeps
+GPUI and the rendering path optimized for speed. The first trimming strategy
+dropped a visible row during a delayed prepend, changing 678,360 pixels.
+The final policy keeps the scroll anchor and marks evicted ends reloadable.
+
+- Histories trim from over 4,096 to 3,840 rows when a scroll anchor is
+  known. The initial fixture, missing anchors, deleted IDs, references and
+  active transfers can exceed those counts. The projection avoids full list
+  diffs for unrelated updates. It still refreshes visible UI state.
+- Avatar, animation and photo pixel budgets are 8, 12 and 28 MiB respectively.
+  Visible surfaces, pending decodes, GPU copies and other memory remain
+  separate. The avatar fixture retained 81 images and 8,294,400 pixel bytes.
+- The TDLib FIFO uses 8,192 slots plus sender reservations and a 16 MiB
+  wire-size budget per account. A single larger object can enter an empty
+  queue. This estimates input size and excludes decoded allocations. An
+  overflow closes only the affected client and rebuilds it from TDLib.
+  Pending requests can fail and transient events can be lost. UI batches
+  contain at most 32 events and use their own bounded channel.
+- The release executable is 35,862,144 bytes, down from 36.55 MB. The
+  separate TDLib library adds 29,148,120 bytes. The executable remains
+  above the 30 MB goal.
+- With all builds finished, invalid credentials and an isolated profile,
+  the configuration notice used 103.38 MB median RSS, 104.09 MB peak and
+  0.02% CPU over 50 s after a six-second warmup. The display link parked
+  after 0.68 s. The previous notice screen used 102.58 MB and 0.00% CPU.
+  Both notice samples exceed 100 MB. Neither measures signed-in idle.
+- A signed-in client and long-running media sessions remain unmeasured.
+
 ## Background and long-voice follow-up (2026-12-07)
 
 Closing the last window now drops the history photo, rounded-avatar, icon,
@@ -225,9 +275,9 @@ request and close while the first remained stalled. The first account
 then received all 8,192 updates and its close in order. A blocking bounded
 send would stop the shared receiver before it sees the second account's
 messages. A nonblocking bounded send would reject updates, and a secondary
-in-memory backlog would move the same growth elsewhere. The queue remains
-unbounded. The test did not establish a lossless policy for an indefinitely
-stalled account within a fixed RAM budget.
+in-memory backlog would move the same growth elsewhere. At the time of this measurement the queue was
+unbounded. The December 13 follow-up uses an explicit resync on overload.
+It does not promise lossless delivery during an indefinite stall.
 
 ### Video decoder peak RSS
 

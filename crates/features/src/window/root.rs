@@ -30,6 +30,7 @@ enum Screen {
 
 pub struct Root {
     shared: Shared,
+    lock: Option<Entity<crate::passcode::Form>>,
     screen: Screen,
     connecting: Entity<Connecting>,
     /// The terms update the box is open for (`checkLockByTerms`).
@@ -87,12 +88,14 @@ impl Root {
         let window_id = window.window_handle().window_id();
         let closed = cx.on_window_closed(move |cx, id| {
             if id == window_id {
+                crate::account::lock::lock(cx);
                 crate::lottie::set_window_visible(false, cx);
             }
         });
         crate::lottie::set_window_visible(window.is_visible(), cx);
         let mut this = Self {
             shared,
+            lock: None,
             screen: Screen::Blank,
             connecting,
             shown_terms: None,
@@ -101,6 +104,22 @@ impl Root {
             _closed: closed,
             _subscriptions: Vec::new(),
         };
+        cx.observe_global_in::<crate::account::lock::Lock>(window, |this, window, cx| {
+            if crate::account::lock::locked(cx) {
+                if this.lock.is_none() {
+                    this.screen = Screen::Blank;
+                    this.shown_terms = None;
+                    this.shared
+                        .layers
+                        .update(cx, |layers, cx| layers.close(window, cx));
+                }
+            } else if this.lock.take().is_some() {
+                this.auth_changed(window, cx);
+                this.check_terms(window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         this.show_account(store, window, cx);
         this
     }
@@ -133,6 +152,9 @@ impl Root {
     }
 
     fn auth_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::account::lock::locked(cx) {
+            return;
+        }
         match self.shared.auth(cx).clone() {
             auth::State::Ready => {
                 if !matches!(self.screen, Screen::Main(_)) {
@@ -189,6 +211,9 @@ impl Root {
     }
 
     fn check_terms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::account::lock::locked(cx) {
+            return;
+        }
         let pending = self.shared.store.read(cx).state().terms_update.clone();
         let Some((id, terms)) = pending else {
             if self.shown_terms.take().is_some() {
@@ -285,13 +310,32 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div().size_full();
+        let title = cx
+            .has_global::<crate::title_bar::Custom>()
+            .then(|| crate::title_bar::title_bar(crate::APP_NAME, window, cx));
+        if crate::account::lock::locked(cx) {
+            let form = self
+                .lock
+                .get_or_insert_with(|| crate::passcode::unlock_form(window, cx));
+            return root
+                .flex()
+                .flex_col()
+                .bg(color(cx, ColorRef::Palette(ColorId::WindowBg)))
+                .children(title)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .child(form.clone()),
+                );
+        }
+        self.lock = None;
         let root = match &self.screen {
             Screen::Main(main) => crate::presence::watch_input(root, main.read(cx).presence()),
             Screen::Blank | Screen::Intro(_) => root,
         };
-        let title = cx
-            .has_global::<crate::title_bar::Custom>()
-            .then(|| crate::title_bar::title_bar(crate::APP_NAME, window, cx));
         let screen = div()
             .flex_1()
             .min_h_0()

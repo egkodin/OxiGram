@@ -1,7 +1,7 @@
 //! "Privacy and Security" (`Settings::PrivacySecurity`): the security rows
 //! with their states, every privacy rule, archiving strangers, suggested
 //! contacts and the account's self-destruct period.
-// shortcut: two-step verification, passcode, passkeys, and the login email rows show their state but open nothing yet, and there are no file confirmations; with rows "Privacy and security" and the pages they open.
+// shortcut: two-step verification, passkeys, and the login email rows show their state but open nothing yet, and there are no file confirmations; with rows "Privacy and security" and the pages they open.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -226,7 +226,7 @@ impl PrivacyPage {
         );
         let password = match &loaded.password {
             None => loading.clone(),
-            Some(state) if state.has_password => on,
+            Some(state) if state.has_password => on.clone(),
             Some(_) => off.clone(),
         };
         let auto_delete = match loaded.auto_delete {
@@ -255,14 +255,21 @@ impl PrivacyPage {
                 move |_, window, cx| env.open(PageId::GlobalTtl, window, cx)
             })
             .into_any_element(),
-            // shortcut: no local passcode yet, so it reads off; with row "Passcode lock".
-            row(
+            rows::button(
                 "security/passcode",
-                key::lng_settings_passcode_title,
+                tr(cx, key::lng_settings_passcode_title),
                 MENU_ICON_LOCK,
-                off.clone(),
-                cx,
-            ),
+            )
+            .label(if crate::account::lock::enabled(cx) {
+                on
+            } else {
+                off.clone()
+            })
+            .on_click({
+                let env = self.env.clone();
+                move |_, window, cx| crate::passcode::configure(env.layers(), window, cx)
+            })
+            .into_any_element(),
         ];
         if !loaded.passkeys.is_empty() {
             let label = match loaded.passkeys.as_slice() {

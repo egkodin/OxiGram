@@ -62,6 +62,7 @@ pub(crate) struct Playing {
     playlist: Option<Rc<Playlist>>,
     unread_voice: bool,
     _ticker: Task<()>,
+    resume: std::cell::RefCell<Option<futures::channel::oneshot::Sender<()>>>,
 }
 
 #[derive(Default)]
@@ -115,11 +116,19 @@ impl Player {
         message: MessageId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(sound) = self.sound_of(chat, message) else {
+        let Some(playing) = self
+            .playing
+            .as_ref()
+            .filter(|p| p.chat == chat && p.message == message)
+        else {
             return false;
         };
+        let sound = &playing.sound;
         if sound.is_paused() {
             sound.resume();
+            if let Some(wake) = playing.resume.borrow_mut().take() {
+                let _ = wake.send(());
+            }
         } else {
             sound.pause();
         }
@@ -290,7 +299,19 @@ impl Player {
         let ticker = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
-                let is_over = this.update(cx, |this, cx| {
+                let state = this.update(cx, |this, cx| {
+                    if let Some(playing) = &this.playing
+                        && playing.sound.is_paused()
+                        && !playing.sound.is_finished()
+                    {
+                        let (wake, wait) = futures::channel::oneshot::channel();
+                        if let Sound::Round(link) = &playing.sound {
+                            link.wait_for_resume(wake);
+                        } else {
+                            playing.resume.replace(Some(wake));
+                        }
+                        return (false, Some(wait));
+                    }
                     this.report_started_voice(cx);
                     let is_over = this
                         .playing
@@ -301,10 +322,14 @@ impl Player {
                         this.finish(cx);
                     }
                     cx.notify();
-                    is_over
+                    (is_over, None)
                 });
-                if is_over.unwrap_or(true) {
-                    break;
+                match state {
+                    Ok((false, Some(wait))) => {
+                        let _ = wait.await;
+                    }
+                    Ok((false, None)) => {}
+                    _ => break,
                 }
             }
         });
@@ -316,6 +341,7 @@ impl Player {
             playlist,
             unread_voice,
             _ticker: ticker,
+            resume: Default::default(),
         });
         self.widen(cx);
         cx.notify();

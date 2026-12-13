@@ -107,6 +107,20 @@ tests), and the version mismatch alone rules out using its generated types.
   calls `Stopper::stop`, which joins the receive thread. A thread left inside
   `td_receive` while `exit` destroys TDLib's statics crashes with signal 11.
 
+### Resource limits and local storage (2026-12-13)
+
+Each account owns a bounded update FIFO. Its receiver never waits for a slow
+window. If an account exhausts its queue, the runtime closes that client,
+delivers the terminal event and starts a fresh projection from TDLib. This
+preserves the other accounts' reply routing. Transient events during that
+resync can be missed. The application maps updates into model events in
+ordered background batches before applying them on the GPUI thread.
+
+Each database uses a random key in the OS credential store. The app owns the
+credential and legacy migration state. The model exposes typed parameter and
+key-change requests. The UI lock operates independently of TDLib. See
+[profile recovery and limitations](../build.md#local-profiles-and-lock).
+
 ### TDLib configuration
 
 - `setTdlibParameters`: `use_message_database`, `use_file_database`,

@@ -24,7 +24,18 @@ prefix="${1:-${OXIGRAM_FFMPEG_DIR:-$HOME/.cache/oxigram/ffmpeg-$ffmpeg_version}}
 stamp="$(shasum -a 256 "$sources" "${BASH_SOURCE[0]}" | shasum -a 256 | cut -c1-16)"
 jobs="${FFMPEG_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 
-if [[ -f "$prefix/.oxigram-ffmpeg" ]] && [[ "$(cat "$prefix/.oxigram-ffmpeg")" == "$stamp" ]]; then
+# The pkg-config files embed absolute paths. A moved or partial cache must
+# never link a different FFmpeg from the old installation or the system.
+cache_matches_prefix() {
+  local lib
+  for lib in avcodec avformat avutil swresample swscale dav1d vpx; do
+    [[ -s "$prefix/lib/lib$lib.a" ]] || return 1
+    grep -Fqx "prefix=$prefix" "$prefix/lib/pkgconfig/$lib.pc" 2>/dev/null ||
+      grep -Fqx "prefix=$prefix" "$prefix/lib/pkgconfig/lib$lib.pc" 2>/dev/null || return 1
+  done
+}
+
+if [[ -f "$prefix/.oxigram-ffmpeg" ]] && [[ "$(cat "$prefix/.oxigram-ffmpeg")" == "$stamp" ]] && cache_matches_prefix; then
   echo "FFmpeg $ffmpeg_version already built in $prefix"
   exit 0
 fi

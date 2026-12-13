@@ -1,9 +1,12 @@
 //! App-wide preferences that outlive a session (`Core::Settings`), kept as
 //! JSON next to the TDLib database.
 
+use std::collections::BTreeMap;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+use futures::FutureExt as _;
 use gpui::{App, Global};
 use media::devices::Direction;
 use serde::{Deserialize, Serialize};
@@ -131,8 +134,8 @@ struct Values {
     dialogs_width_ratio: f32,
     folders_placement: FoldersPlacement,
     /// Hashtags searched for, most used first (`cRecentSearchHashtags`).
-    // shortcut: app-wide; tdesktop keeps them per account, which matters once accounts switch in M8.
-    recent_search_hashtags: crate::hashtags::Recent,
+    // Leave the legacy shared list unassigned: its owner is unknown.
+    account_hashtags: BTreeMap<u32, crate::hashtags::Recent>,
     send_by: SendBy,
     /// Emoji sent from the panel, most used first (`recentEmoji`).
     recent_emoji: crate::ranked::Ranked,
@@ -190,7 +193,7 @@ impl Default for Values {
             archive_in_main_menu: false,
             dialogs_width_ratio: crate::columns::DEFAULT_RATIO,
             folders_placement: FoldersPlacement::Sidebar,
-            recent_search_hashtags: Vec::new(),
+            account_hashtags: BTreeMap::new(),
             send_by: SendBy::Enter,
             recent_emoji: Vec::new(),
             accounts: Vec::new(),
@@ -224,6 +227,8 @@ pub struct Settings {
     /// `None` keeps changes in memory only, as in snapshots.
     path: Option<PathBuf>,
     values: Values,
+    pending: Arc<Mutex<Option<Values>>>,
+    writer: Option<futures::future::Shared<gpui::Task<()>>>,
 }
 
 impl Global for Settings {}
@@ -260,8 +265,8 @@ fn read_values(path: &Path) -> io::Result<Values> {
 
 /// Reads the settings at `path` and applies them. A missing or unreadable
 /// file gives the defaults.
-pub fn load(path: PathBuf, cx: &mut App) {
-    let (values, path) = match read_values(&path) {
+pub(crate) fn load(path: PathBuf, cx: &mut App) {
+    let (mut values, path) = match read_values(&path) {
         Ok(values) => (values, Some(path)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => (Values::default(), Some(path)),
         Err(error) => {
@@ -269,10 +274,19 @@ pub fn load(path: PathBuf, cx: &mut App) {
             (Values::default(), None)
         }
     };
+    let (accounts, active) = known_accounts(values.accounts.clone(), values.active_account);
+    values.active_account = active;
+    values
+        .account_hashtags
+        .retain(|id, _| accounts.contains(id));
     apply_theme(&values, cx);
     apply_devices(&values);
     crate::power_saving::apply(crate::power_saving::Saving(values.power_saving));
-    cx.set_global(Settings { path, values });
+    cx.set_global(Settings {
+        path,
+        values,
+        ..Settings::default()
+    });
 }
 
 pub(crate) fn is_night_mode(cx: &App) -> bool {
@@ -542,7 +556,10 @@ pub(crate) fn set_custom_device_model(name: String, cx: &mut App) {
 }
 
 pub(crate) fn recent_search_hashtags(cx: &App) -> crate::hashtags::Recent {
-    values(cx).map_or_else(Vec::new, |values| values.recent_search_hashtags.clone())
+    values(cx)
+        .and_then(|v| v.account_hashtags.get(&v.active_account))
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Counts a use of each hashtag in `text` (`saveRecentSearchHashtags`).
@@ -553,7 +570,13 @@ pub(crate) fn save_search_hashtags(text: &str, cx: &mut App) {
     }
     change(cx, |values| {
         for tag in &tags {
-            crate::hashtags::increment(&mut values.recent_search_hashtags, tag);
+            crate::hashtags::increment(
+                values
+                    .account_hashtags
+                    .entry(values.active_account)
+                    .or_default(),
+                tag,
+            );
         }
     });
 }
@@ -561,7 +584,9 @@ pub(crate) fn save_search_hashtags(text: &str, cx: &mut App) {
 pub(crate) fn remove_search_hashtag(tag: &str, cx: &mut App) {
     change(cx, |values| {
         values
-            .recent_search_hashtags
+            .account_hashtags
+            .entry(values.active_account)
+            .or_default()
             .retain(|(known, _)| known != tag);
     });
 }
@@ -650,6 +675,7 @@ fn known_accounts(stored: Vec<u32>, active: u32) -> (Vec<u32>, u32) {
 
 pub(crate) fn set_accounts(list: Vec<u32>, active: u32, cx: &mut App) {
     change(cx, |values| {
+        values.account_hashtags.retain(|id, _| list.contains(id));
         values.accounts = list;
         values.active_account = active;
     });
@@ -677,12 +703,58 @@ fn change(cx: &mut App, edit: impl FnOnce(&mut Values)) {
     if !cx.has_global::<Settings>() {
         cx.set_global(Settings::default());
     }
+    let executor = cx.background_executor().clone();
     let settings = cx.global_mut::<Settings>();
     edit(&mut settings.values);
-    if let Some(path) = &settings.path
-        && let Err(error) = save(path, &settings.values)
+    let Some(path) = settings.path.clone() else {
+        return;
+    };
+    let pending = settings.pending.clone();
+    // Only the latest snapshot needs writing. Serialize writers so an older
+    // rename can never overwrite a later one, including during shutdown.
+    if pending
+        .lock()
+        .expect("settings lock")
+        .replace(settings.values.clone())
+        .is_some()
     {
-        tracing::warn!(%error, "cannot save the settings");
+        return;
+    }
+    let previous = settings.writer.take();
+    settings.writer = Some(
+        executor
+            .spawn(async move {
+                if let Some(previous) = previous {
+                    previous.await;
+                }
+                let snapshot = pending.lock().expect("settings lock").take();
+                if let Some(values) = snapshot
+                    && let Err(error) = save(&path, &values)
+                {
+                    tracing::warn!(%error,"cannot save the settings");
+                }
+            })
+            .shared(),
+    );
+}
+
+pub fn forget_searches(account: u32, cx: &mut App) {
+    change(cx, |values| {
+        values.account_hashtags.remove(&account);
+    });
+}
+
+/// Wait for the last atomic replacement before restarting or exiting.
+pub fn flush(cx: &mut App) -> impl std::future::Future<Output = ()> + use<> {
+    let task = if cx.has_global::<Settings>() {
+        cx.global::<Settings>().writer.clone()
+    } else {
+        None
+    };
+    async move {
+        if let Some(task) = task {
+            task.await;
+        }
     }
 }
 
@@ -745,6 +817,40 @@ mod tests {
         assert_eq!(active, 9);
     }
 
+    #[gpui::test]
+    async fn switching_accounts_persists_only_the_latest_searches(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let saved = cx.update(|cx| {
+            cx.set_global(Settings {
+                path: Some(path.clone()),
+                ..Settings::default()
+            });
+            set_accounts(vec![1, 2], 1, cx);
+            save_search_hashtags("#first", cx);
+            set_accounts(vec![1, 2], 2, cx);
+            assert!(recent_search_hashtags(cx).is_empty());
+            save_search_hashtags("#second", cx);
+            set_accounts(vec![1, 2], 1, cx);
+            assert_eq!(recent_search_hashtags(cx), [("first".to_owned(), 1)]);
+            forget_searches(2, cx);
+            flush(cx)
+        });
+        saved.await;
+        let values = read_values(&path).unwrap();
+        assert_eq!(values.active_account, 1);
+        assert_eq!(
+            values.account_hashtags,
+            BTreeMap::from([(1, vec![("first".to_owned(), 1)])])
+        );
+    }
+
+    #[test]
+    fn legacy_searches_are_not_assigned_to_a_new_account() {
+        let v: Values = serde_json::from_str(r#"{"recent_search_hashtags":[["old",1]]}"#).unwrap();
+        assert!(v.account_hashtags.is_empty());
+    }
+
     #[test]
     fn saves_and_reads_back_the_values() {
         let dir = std::env::temp_dir().join(format!("oxigram-settings-{}", std::process::id()));
@@ -756,7 +862,7 @@ mod tests {
             archive_in_main_menu: false,
             dialogs_width_ratio: 0.0,
             folders_placement: FoldersPlacement::Top,
-            recent_search_hashtags: vec![("rust".to_owned(), 2)],
+            account_hashtags: BTreeMap::from([(0, vec![("rust".to_owned(), 2)])]),
             send_by: SendBy::CtrlEnter,
             recent_emoji: vec![("😂".to_owned(), 3)],
             accounts: vec![0, 2],

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use features::accounts::Start;
 use features::{AccountId, Accounts, Store};
-use futures::StreamExt as _;
+use futures::{SinkExt as _, Stream as _, StreamExt as _};
 use gpui::{App, AppContext as _, AsyncApp, Entity, WeakEntity};
 use model::{Event, Parameters, Session, auth};
 
@@ -26,7 +26,7 @@ impl Connection {
     /// `id`'s own database, files and language packs.
     fn parameters(&self, id: AccountId) -> Parameters {
         let dir = paths::account_dir(&self.data, id.0);
-        if let Err(error) = std::fs::create_dir_all(&dir) {
+        if let Err(error) = paths::create_private(&dir) {
             tracing::error!(%error, account = id.0, "cannot create an account's directory");
         }
         let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
@@ -107,38 +107,102 @@ fn pump(
     closed_sender: futures::channel::oneshot::Sender<()>,
     cx: &mut App,
 ) {
+    let (mut sender, mut batches) = futures::channel::mpsc::channel(2);
+    cx.background_executor()
+        .spawn(async move {
+            let mut events = std::pin::pin!(model::events(updates).ready_chunks(32));
+            while let Some(batch) = events.next().await {
+                if sender.send(batch).await.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     cx.spawn(async move |cx| {
-        let mut events = std::pin::pin!(model::events(updates));
+        let session = client
+            .store
+            .read_with(cx, |store, _| store.session().clone());
+        let mut configured = false;
+        let mut migration = None;
         let mut was_signed_in = false;
         let mut notifications = AccountNotifications::default();
         // Never log events: they carry message text.
-        while let Some(event) = events.next().await {
-            let is_waiting = matches!(event, Event::Auth(auth::State::WaitParameters));
-            was_signed_in |= matches!(event, Event::Auth(auth::State::Ready));
-            cx.update(|cx| {
-                if notification_event(&event) {
-                    let settings = features::settings::notify(cx);
-                    let foreground = settings.desktop
-                        && client
-                            .accounts
-                            .upgrade()
-                            .is_some_and(|accounts| accounts.read(cx).active_id() == client.id)
-                        && desktop::visible_window(cx).is_some();
-                    notifications.update(
-                        &event,
-                        client.store.read(cx).state(),
-                        settings,
-                        foreground,
-                    );
+        let mut failed = false;
+        while let Some(batch) = batches.next().await {
+            for event in batch {
+                // Keep draining until the receiver confirms TDLib actually closed.
+                if failed {
+                    continue;
                 }
-                client.store.update(cx, |store, cx| store.apply(event, cx));
-            });
-            if is_waiting {
-                send_parameters(&client, cx);
+                if !configured && matches!(event, Event::Auth(auth::State::WaitParameters)) {
+                    let parameters = (*client.parameters).clone();
+                    let opening = session.clone();
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let db = crate::database::prepare(std::path::Path::new(
+                                &parameters.database_directory,
+                            ))?;
+                            let rekey = db.open(&opening, &parameters).await?;
+                            anyhow::Ok((db, rekey))
+                        })
+                        .await;
+                    let Ok(database) = result else {
+                        database_error(cx).await;
+                        failed = true;
+                        continue;
+                    };
+                    configured = true;
+                    migration = Some(database);
+                    cx.update(|cx| features::lang::load(&session, cx));
+                }
+                if matches!(event, Event::Auth(auth::State::Ready))
+                    && let Some((db, rekey)) = migration.take()
+                {
+                    let session = session.clone();
+                    if cx
+                        .background_executor()
+                        .spawn(async move { db.finish(&session, rekey).await })
+                        .await
+                        .is_err()
+                    {
+                        database_error(cx).await;
+                        failed = true;
+                        continue;
+                    }
+                }
+                was_signed_in |= matches!(event, Event::Auth(auth::State::Ready));
+                cx.update(|cx| {
+                    if matches!(event, Event::Auth(auth::State::LoggingOut)) {
+                        features::settings::forget_searches(client.id.0, cx);
+                    }
+                    if notification_event(&event) {
+                        let settings = features::notification_settings(cx);
+                        let foreground = settings.desktop
+                            && client
+                                .accounts
+                                .upgrade()
+                                .is_some_and(|accounts| accounts.read(cx).active_id() == client.id)
+                            && desktop::visible_window(cx).is_some();
+                        notifications.update(
+                            &event,
+                            client.store.read(cx).state(),
+                            settings,
+                            foreground,
+                        );
+                    }
+                    client.store.update(cx, |store, cx| store.apply(event, cx));
+                });
+            }
+            // Yield between bursts even if the producer is still ahead.
+            if batches.size_hint().0 > 0 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1))
+                    .await;
             }
         }
         closed_sender.send(()).ok();
-        cx.update(|cx| closed(&client, was_signed_in, cx));
+        cx.update(|cx| closed(&client, was_signed_in && !session.overloaded(), cx));
     })
     .detach();
 }
@@ -187,6 +251,9 @@ fn closed(client: &Rc<Client>, was_signed_in: bool, cx: &mut App) {
         accounts.update(cx, |accounts, cx| accounts.remove(client.id, cx));
         return;
     }
+    if was_signed_in {
+        features::settings::forget_searches(client.id.0, cx);
+    }
     restart(client, cx);
 }
 
@@ -208,16 +275,66 @@ fn restart(client: &Rc<Client>, cx: &mut App) {
     pump(client.clone(), updates, closed_sender, cx);
 }
 
-/// Answers `authorizationStateWaitTdlibParameters`, then loads the language
-/// TDLib remembers.
-fn send_parameters(client: &Client, cx: &mut AsyncApp) {
-    let session = client
-        .store
-        .read_with(cx, |store, _| store.session().clone());
-    let task = session.set_parameters(&client.parameters);
-    cx.spawn(async move |cx| match task.await {
-        Ok(()) => cx.update(|cx| features::lang::load(&session, cx)),
-        Err(error) => tracing::error!(%error, "TDLib rejected its parameters"),
-    })
-    .detach();
+async fn database_error(cx: &mut AsyncApp) {
+    tracing::error!("cannot unlock or secure profile; check the system credential store");
+    if let Some(window) = cx.update(desktop::visible_window)
+        && let Ok(prompt) = window.update(cx, |_, window, cx| {
+            window.prompt(
+                gpui::PromptLevel::Critical,
+                "OxiGram cannot unlock the local database",
+                Some("Unlock the system credential store and restart OxiGram. Keep the profile and its original key together."),
+                &[gpui::PromptButton::ok("Quit")],
+                cx,
+            )
+        })
+    {
+        let _ = prompt.await;
+    }
+    cx.update(shutdown::quit);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use features::store::Forwarding;
+    use futures::executor::block_on;
+    use model::{ChatId, Environment, MessageId, UserId};
+
+    #[gpui::test]
+    fn reusing_a_slot_discards_the_previous_session(cx: &mut gpui::TestAppContext) {
+        let runtime = tg::Runtime::start().unwrap();
+        // Allocate real client IDs, without parameters or a login.
+        let new_session = || {
+            let (client, mut updates) = runtime.create_client();
+            block_on(client.request(&td_api::functions::Close {})).unwrap();
+            block_on(async { while updates.next().await.is_some() {} });
+            Session::new(client)
+        };
+        let first = new_session();
+        let second = new_session();
+        runtime.stopper().stop();
+        let old_id = first.client_id();
+        cx.update(|cx| {
+            let chat = ChatId(1);
+            let store = cx.new(|_| Store::new(first, Environment::Test));
+            store.update(cx, |store, cx| {
+                store.apply(Event::Me(UserId(1)), cx);
+                store.set_forwarding(
+                    chat,
+                    Forwarding {
+                        from: chat,
+                        messages: vec![MessageId(1)],
+                        title: String::new(),
+                        text: String::new(),
+                    },
+                    cx,
+                );
+                assert!(store.has_forwarding(chat));
+                store.replace_session(second, cx);
+                assert_ne!(store.session().client_id(), old_id);
+                assert_eq!(store.state().me, None);
+                assert!(!store.has_forwarding(chat));
+            });
+        });
+    }
 }

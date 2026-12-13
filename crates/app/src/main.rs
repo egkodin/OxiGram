@@ -2,6 +2,7 @@
 
 mod client;
 mod credentials;
+mod database;
 mod desktop;
 mod device;
 mod notifications;
@@ -82,7 +83,7 @@ fn main() -> anyhow::Result<()> {
         }
         features::init(cx);
         match settings {
-            Some(path) => features::settings::load(path, cx),
+            Some(path) => features::load_profile(path, cx),
             None => tracing::warn!("settings unavailable because the data directory is unusable"),
         }
         // Before the window opens: windows read the zoom as they are made.
@@ -124,7 +125,7 @@ fn parameters(
     environment: Environment,
     data: &std::path::Path,
 ) -> anyhow::Result<Parameters> {
-    std::fs::create_dir_all(data)
+    paths::create_private(data)
         .with_context(|| format!("creating the data directory {}", data.display()))?;
     let path = |name: &str| data.join(name).to_string_lossy().into_owned();
     let (device_model, system_version) = device::describe();

@@ -12,8 +12,8 @@ use gpui::{
     RenderImage, Resource, Window,
 };
 
-/// Decoded bytes kept, a dozen 1280 px photos; the GPU holds each once more.
-const BUDGET: usize = 64 << 20;
+/// Decoded bytes kept; the GPU holds each once more.
+const BUDGET: usize = ui::pixel_budget::PHOTOS;
 /// Bounds cold metadata, including failed entries with no decoded pixels.
 const MAX_ENTRIES: usize = 512;
 /// What was drawn this recently stays whatever the budget, or a screen of
@@ -83,7 +83,7 @@ fn decoded_bytes(item: &ImageCacheItem) -> usize {
     usize::try_from(pixels).unwrap_or(0) * 4
 }
 
-pub(crate) struct PictureCache(Recent<ImageCacheItem>);
+pub(crate) struct PictureCache(Recent<ImageCacheItem>, Option<Instant>);
 
 impl ImageCache for PictureCache {
     fn load(
@@ -96,7 +96,10 @@ impl ImageCache for PictureCache {
         resource.hash(&mut hasher);
         let key = hasher.finish();
         let now = Instant::now();
-        if !self.0.contains(key) {
+        // A pending decode can become resident after the last cache miss.
+        // Recheck on draws, never with an idle timer.
+        if !self.0.contains(key) || self.1.is_none_or(|last| now.duration_since(last) >= KEEP) {
+            self.1 = Some(now);
             for item in self.0.evict(now, BUDGET, decoded_bytes) {
                 if let Some(Ok(image)) = item.get() {
                     cx.drop_image(image, Some(window));
@@ -116,9 +119,12 @@ impl Global for Pictures {}
 /// Starts the cache; without it pictures load through gpui's own.
 pub(crate) fn init(cx: &mut App) {
     let cache = cx.new(|_| {
-        PictureCache(Recent {
-            entries: HashMap::new(),
-        })
+        PictureCache(
+            Recent {
+                entries: HashMap::new(),
+            },
+            None,
+        )
     });
     cx.set_global(Pictures(cache));
 }

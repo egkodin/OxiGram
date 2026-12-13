@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+getrandom = "0.4.3"
+pbkdf2 = "0.12.2"
+sha2 = "0.10.9"
+subtle = "2.6.1"
 jiff.workspace = true
 futures.workspace = true
 image.workspace = true
@@ -20,6 +24,9 @@ style.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
 ui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

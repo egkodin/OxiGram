@@ -1,7 +1,7 @@
 //! The messages of open chats: loaded in pages (`getChatHistory`) around
 //! where the user reads, and kept current by message updates.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -24,6 +24,8 @@ use crate::session::{RequestError, Session, done};
 
 /// How many messages one page asks for; TDLib may return fewer.
 pub const PAGE: i32 = 50;
+/// Trim around a known scroll anchor with room for several more pages.
+pub const PAGE_WINDOW: usize = 4096;
 /// TDLib's answer when no message is that old.
 const NOT_FOUND: i32 = 404;
 
@@ -112,11 +114,14 @@ pub enum Edge {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct History {
     messages: Vec<Arc<Message>>,
+    revision: u64,
+    // Prevent late page and reply lookups from restoring permanent deletions.
+    deleted: HashSet<(ChatId, MessageId)>,
+    pending: HashMap<(ChatId, MessageId), Option<Box<Content>>>,
     older: Edge,
     newer: Edge,
     /// Messages outside the loaded run that loaded ones point at: replied
     /// and pinned ones, perhaps in other chats.
-    // shortcut: references do not follow edits and deletions; a reopened chat fetches them again.
     references: HashMap<(ChatId, MessageId), Arc<Message>>,
     /// The chat's pinned messages, oldest first.
     pinned: Vec<MessageId>,
@@ -135,6 +140,28 @@ impl History {
     }
 
     #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn was_deleted(&self, chat: ChatId, id: MessageId) -> bool {
+        self.deleted.contains(&(chat, id))
+    }
+
+    pub(crate) fn request_reference(&mut self, chat: ChatId, id: MessageId) {
+        self.pending.entry((chat, id)).or_default();
+    }
+
+    pub(crate) fn forget(&mut self, chat: ChatId, ids: &[MessageId], local: bool) {
+        for &id in ids {
+            let known = self.references.remove(&(chat, id)).is_some();
+            let pending = self.pending.remove(&(chat, id)).is_some();
+            if local || known || pending {
+                self.deleted.insert((chat, id));
+            }
+        }
+    }
+
     pub fn messages(&self) -> &[Arc<Message>] {
         &self.messages
     }
@@ -147,15 +174,15 @@ impl History {
     /// The message `id` of `chat`, loaded or referenced.
     #[must_use]
     pub fn find(&self, chat: ChatId, id: MessageId) -> Option<&Message> {
-        self.references
-            .get(&(chat, id))
-            .map(|message| &**message)
-            .or_else(|| self.message(id).filter(|message| message.chat == chat))
+        self.message(id)
+            .filter(|message| message.chat == chat)
+            .or_else(|| self.references.get(&(chat, id)).map(Arc::as_ref))
     }
 
     /// Drops the loaded run, keeping references, so a page elsewhere can
     /// start a new one.
     pub fn clear_messages(&mut self) {
+        self.revision += 1;
         self.messages.clear();
         self.older = Edge::More;
         self.newer = Edge::More;
@@ -188,11 +215,17 @@ impl History {
     }
 
     pub(crate) fn set_scheduled(&mut self, messages: Vec<Message>) {
+        self.revision += 1;
         self.scheduled.set(messages);
     }
 
     pub fn set_pinned(&mut self, messages: Vec<Message>) {
-        let mut ids: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
+        self.revision += 1;
+        let mut ids: Vec<MessageId> = messages
+            .iter()
+            .filter(|m| !self.was_deleted(m.chat, m.id))
+            .map(|message| message.id)
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         self.pinned = ids;
@@ -201,7 +234,13 @@ impl History {
         }
     }
 
-    pub fn add_reference(&mut self, message: Message) {
+    pub fn add_reference(&mut self, mut message: Message) {
+        if let Some(Some(content)) = self.pending.remove(&(message.chat, message.id)) {
+            message.content = *content;
+        }
+        if self.was_deleted(message.chat, message.id) {
+            return;
+        }
         self.references
             .insert((message.chat, message.id), Arc::new(message));
     }
@@ -234,7 +273,9 @@ impl History {
 
     /// Adds a loaded page. A page that brings nothing past an end it asked
     /// for marks that end reached.
-    pub fn add_page(&mut self, page: Page, messages: Vec<Message>) {
+    pub fn add_page(&mut self, page: Page, mut messages: Vec<Message>) {
+        self.revision += 1;
+        messages.retain(|m| !self.was_deleted(m.chat, m.id));
         let (oldest, newest) = match (self.messages.first(), self.messages.last()) {
             (Some(first), Some(last)) => (first.id, last.id),
             _ => match page {
@@ -255,9 +296,48 @@ impl History {
             Page::Newer(_) if !brings_newer => self.newer = Edge::Reached,
             Page::Around(_) | Page::Older(_) | Page::Newer(_) => {}
         }
-        for message in messages {
-            self.insert(message);
+        // Insert a strictly older page in one shift instead of one shift per row.
+        if messages.iter().all(|m| m.id < oldest) {
+            messages.sort_by_key(|m| m.id);
+            messages.dedup_by_key(|m| m.id);
+            self.messages
+                .splice(..0, messages.into_iter().map(Arc::new));
+        } else {
+            for message in messages {
+                self.insert(message);
+            }
         }
+    }
+
+    /// The reader may already have moved away from the requested page.
+    /// Keep the visible run and make both discarded ranges reloadable.
+    pub(crate) fn trim_around(&mut self, anchor: MessageId) {
+        const RETAIN: usize = PAGE_WINDOW - 256;
+        if self.messages.len() <= PAGE_WINDOW {
+            return;
+        }
+        let Ok(at) = self.index(anchor) else {
+            return;
+        };
+        let start = at
+            .saturating_sub(RETAIN / 2)
+            .min(self.messages.len() - RETAIN);
+        if start + RETAIN < self.messages.len() {
+            self.messages.truncate(start + RETAIN);
+            self.newer = Edge::More;
+        }
+        if start > 0 {
+            self.messages.drain(..start);
+            self.older = Edge::More;
+        }
+        self.revision += 1;
+        let replies: HashSet<_> = self
+            .messages
+            .iter()
+            .filter_map(|m| m.reply_to.as_ref().map(|r| (r.chat, r.message)))
+            .collect();
+        self.references
+            .retain(|pair, _| replies.contains(pair) || self.pinned.binary_search(&pair.1).is_ok());
     }
 
     fn index(&self, id: MessageId) -> Result<usize, usize> {
@@ -294,6 +374,7 @@ impl History {
     }
 
     pub(crate) fn apply(&mut self, change: Change) {
+        self.revision += 1;
         match change {
             Change::New(message) if message.schedule.is_some() => self.scheduled.upsert(*message),
             Change::SendFailed { message, old } if message.schedule.is_some() => {
@@ -308,7 +389,8 @@ impl History {
             Change::Edited {
                 message, edit_date, ..
             } => self.update(message, |message| message.edit_date = edit_date),
-            Change::Deleted { messages, .. } => {
+            Change::Deleted { messages, chat } => {
+                self.forget(chat, &messages, true);
                 self.scheduled.remove_all(&messages);
                 self.pinned.retain(|id| !messages.contains(id));
                 for id in messages {
@@ -340,7 +422,31 @@ impl History {
     }
 
     /// The chat list changes that touch messages.
-    pub(crate) fn observe(&mut self, change: &chats::Change) {
+    pub(crate) fn observe(&mut self, owner: ChatId, change: &chats::Change) {
+        if let chats::Change::MessageContent {
+            chat,
+            message,
+            content,
+        } = change
+        {
+            if let Some(pending) = self.pending.get_mut(&(*chat, *message)) {
+                *pending = Some(content.clone());
+            }
+            if let Some(reference) = self.references.get_mut(&(*chat, *message)) {
+                Arc::make_mut(reference).content = (**content).clone();
+            }
+        }
+        let affects_run = match change {
+            chats::Change::MessageContent { chat, .. }
+            | chats::Change::ContentOpened { chat, .. } => *chat == owner,
+            chats::Change::MessageSent { message, .. } => message.chat == owner,
+            chats::Change::Poll(_) => true,
+            _ => false,
+        };
+        if !affects_run {
+            return;
+        }
+        self.revision += 1;
         match change {
             chats::Change::MessageContent {
                 message, content, ..
@@ -619,6 +725,24 @@ mod tests {
     }
 
     #[test]
+    fn a_late_older_page_never_evicts_the_scroll_anchor() {
+        let mut h = History::default();
+        h.add_page(Page::Newest, (1..=10_000).map(message).collect());
+        h.add_page(Page::Older(MessageId(1)), page([1, 0]));
+        h.trim_around(MessageId(9000));
+        assert!(h.messages.len() <= PAGE_WINDOW);
+        assert!(h.message(MessageId(9000)).is_some());
+        assert!(h.has_newest());
+        assert!(h.older_page().is_some());
+        let mut h = History::default();
+        h.add_page(Page::Newest, (1..=10_000).map(message).collect());
+        h.trim_around(MessageId(5000));
+        assert!(h.message(MessageId(5000)).is_some());
+        assert!(h.older_page().is_some());
+        assert!(h.newer_page().is_some());
+    }
+
+    #[test]
     fn comments_are_unread_only_after_the_user_read_some() {
         let replies = |last_read, last| Replies {
             last_read: MessageId(last_read),
@@ -689,10 +813,13 @@ mod tests {
     fn updates_edit_replace_and_delete_messages() {
         let mut history = History::default();
         history.add_page(Page::Newest, page([3, 2, 1]));
-        history.observe(&chats::Change::MessageSent {
-            message: Box::new(message(10)),
-            old: MessageId(2),
-        });
+        history.observe(
+            ChatId(1),
+            &chats::Change::MessageSent {
+                message: Box::new(message(10)),
+                old: MessageId(2),
+            },
+        );
         assert_eq!(ids(&history), [1, 3, 10]);
         history.apply(Change::Edited {
             chat: ChatId(1),

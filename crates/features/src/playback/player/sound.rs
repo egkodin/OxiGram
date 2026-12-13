@@ -40,9 +40,20 @@ pub(crate) struct RoundLink {
     is_paused: Cell<bool>,
     ending: Cell<RoundEnd>,
     commands: RefCell<Vec<Command>>,
+    resume: RefCell<Option<futures::channel::oneshot::Sender<()>>>,
 }
 
 impl RoundLink {
+    pub(super) fn wait_for_resume(&self, wake: futures::channel::oneshot::Sender<()>) {
+        self.resume.replace(Some(wake));
+    }
+
+    fn wake(&self) {
+        if let Some(wake) = self.resume.take() {
+            let _ = wake.send(());
+        }
+    }
+
     /// The playback's state, each frame: where, how long, and whether
     /// paused and ended.
     pub(crate) fn report(
@@ -55,12 +66,16 @@ impl RoundLink {
         self.duration.set(duration);
         self.is_paused.set(is_paused);
         self.ending.set(ending);
+        if !is_paused || ending != RoundEnd::Active {
+            self.wake();
+        }
     }
 
     /// The round's playback is gone.
     pub(crate) fn end(&self) {
         if self.ending.get() == RoundEnd::Active {
             self.ending.set(RoundEnd::Stopped);
+            self.wake();
         }
     }
 
@@ -101,6 +116,7 @@ impl Sound {
             Self::Round(link) => {
                 link.is_paused.set(false);
                 link.ask(Command::Resume);
+                link.wake();
             }
         }
     }
@@ -174,6 +190,23 @@ fn share(position: Duration, duration: Duration) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paused_round_waits_until_resumed_or_released() {
+        let link = RoundLink::default();
+        for end in [false, true] {
+            let (wake, mut wait) = futures::channel::oneshot::channel();
+            link.wait_for_resume(wake);
+            link.report(Duration::ZERO, Duration::ZERO, (true, RoundEnd::Active));
+            assert_eq!(wait.try_recv(), Ok(None));
+            if end {
+                link.end();
+            } else {
+                link.report(Duration::ZERO, Duration::ZERO, (false, RoundEnd::Active));
+            }
+            assert_eq!(wait.try_recv(), Ok(Some(())));
+        }
+    }
 
     #[test]
     fn a_round_takes_the_commands_once() {

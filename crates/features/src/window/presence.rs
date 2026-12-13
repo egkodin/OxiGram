@@ -116,6 +116,7 @@ pub(crate) fn watch_input(root: Div, tracker: &Entity<Tracker>) -> Div {
 }
 
 fn note(tracker: &Entity<Tracker>, window: &Window, cx: &mut App) {
+    crate::account::lock::note_input(cx);
     tracker.update(cx, |tracker, cx| tracker.note_input(window, cx));
 }
 

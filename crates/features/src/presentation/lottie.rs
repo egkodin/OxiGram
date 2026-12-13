@@ -22,7 +22,7 @@ const EVICT_AFTER: Duration = Duration::from_secs(3);
 /// a chat of animated emoji would keep hundreds otherwise.
 const MAX_HIDDEN: usize = 32;
 /// Cached frames of all players stay under this many bytes...
-const CACHE_BUDGET: usize = 32 << 20;
+const CACHE_BUDGET: usize = ui::pixel_budget::ANIMATIONS;
 /// ...and one animation is cached only when all its frames fit in this.
 const PLAYER_CACHE_LIMIT: usize = 4 << 20;
 /// A pause longer than this (a hidden window, a busy thread) does not skip

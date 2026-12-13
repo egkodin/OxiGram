@@ -185,6 +185,7 @@ fn close_or_minimize(
     if shutdown::is_quitting(cx) {
         return true;
     }
+    features::lock_profile(cx);
     let desktop = cx.global_mut::<Desktop>();
     if desktop.tray_available {
         // Restore the last size/location, but don't reopen into fullscreen on a tray click.

@@ -46,6 +46,45 @@ pub(in crate::history) fn bar(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+struct CornerButtons {
+    items: Vec<AnyElement>,
+    bottom: Pixels,
+    inset: Pixels,
+}
+
+impl CornerButtons {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            bottom: px_of(HISTORY_TO_DOWN_POSITION.y),
+            inset: px(0.),
+        }
+    }
+
+    fn push(
+        &mut self,
+        id: &'static str,
+        st: &'static TwoIconButton,
+        count: i32,
+        muted: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) {
+        self.items.push(corner_button(
+            id,
+            st,
+            self.bottom,
+            badge(count, muted),
+            on_click,
+            cx,
+        ));
+        self.bottom += px_of(st.height) + px_of(HISTORY_UNREAD_THINGS_SKIP);
+        self.inset = self
+            .inset
+            .max(px_of(st.width) + px_of(HISTORY_TO_DOWN_POSITION.x));
+    }
+}
+
 /// A round button at the bottom right (`CornerButtons`); the badge counts
 /// unread messages, mentions or reactions.
 // shortcut: the badge uses the chat list's 20 px pill; tdesktop draws it 22 px high (`historyToDownBadgeSize`).
@@ -109,7 +148,10 @@ fn badge(count: i32, is_muted: bool) -> Option<(SharedString, bool)> {
 impl HistoryView {
     /// The down button, and over it the unread mentions and reactions
     /// buttons while there are some (`CornerButtons::updatePositions`).
-    pub(in crate::history) fn corner_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(in crate::history) fn corner_buttons(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Pixels) {
         let counts = self
             .store
             .read(cx)
@@ -127,21 +169,19 @@ impl HistoryView {
                 )
             });
         let (unread, is_muted, mentions, reactions) = counts.unwrap_or_default();
-        let mut buttons = Vec::new();
-        let mut bottom = px_of(HISTORY_TO_DOWN_POSITION.y);
+        let mut buttons = CornerButtons::new();
         if self.is_down_shown {
             let weak = cx.weak_entity();
-            buttons.push(corner_button(
+            buttons.push(
                 "history-down",
                 &HISTORY_TO_DOWN,
-                bottom,
-                badge(unread, is_muted),
+                unread,
+                is_muted,
                 move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| this.scroll_down(cx));
                 },
                 cx,
-            ));
-            bottom += px_of(HISTORY_TO_DOWN.height) + px_of(HISTORY_UNREAD_THINGS_SKIP);
+            );
         }
         for (id, st, count, kind) in [
             (
@@ -161,19 +201,18 @@ impl HistoryView {
                 continue;
             }
             let weak = cx.weak_entity();
-            buttons.push(corner_button(
+            buttons.push(
                 id,
                 st,
-                bottom,
-                badge(count, false),
+                count,
+                false,
                 move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| this.open_unread(kind, cx));
                 },
                 cx,
-            ));
-            bottom += px_of(st.height) + px_of(HISTORY_UNREAD_THINGS_SKIP);
+            );
         }
-        buttons
+        (buttons.items, buttons.inset)
     }
 
     /// Jumps to the oldest unread mention or reaction and reads it

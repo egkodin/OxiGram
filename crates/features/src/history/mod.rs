@@ -129,6 +129,7 @@ pub(crate) struct HistoryView {
     list: ListState,
     /// What the list's items stand for, to diff against the store.
     shown: Vec<Arc<Message>>,
+    synced_revision: Option<u64>,
     loading: Option<Page>,
     /// Set when items changed, so the ends are checked once laid out.
     needs_preload_check: bool,
@@ -234,7 +235,18 @@ impl HistoryView {
         })
         .detach();
         let subscription = cx.observe(&store, |this, _, cx| {
-            this.sync(cx);
+            let revision = this
+                .store
+                .read(cx)
+                .state()
+                .history(this.key())
+                .map(|h| h.revision());
+            if this.synced_revision != revision {
+                this.sync(cx);
+            } else {
+                this.place_ad(cx);
+                cx.notify();
+            }
             this.sync_draft(cx);
             this.take_forwarding(cx);
         });
@@ -288,6 +300,7 @@ impl HistoryView {
             placement: Placement::default(),
             list,
             shown: Vec::new(),
+            synced_revision: None,
             loading: None,
             needs_preload_check: false,
             viewed: HashSet::new(),
@@ -360,7 +373,6 @@ impl HistoryView {
         }
     }
 
-    /// Brings the list in line with the store's history.
     /// Hides the bar until a newer message is pinned.
     // shortcut: hidden until oxigram restarts; tdesktop keeps it in the session settings, which come with M7.
     fn hide_pinned_bar(&mut self, cx: &mut Context<Self>) {
@@ -370,10 +382,28 @@ impl HistoryView {
         cx.notify();
     }
 
+    /// Brings the list in line with the store's history.
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let Some(history) = self.store.read(cx).state().history(self.key()) else {
+        let key = self.key();
+        if self.section == pinned_section::Section::Chat
+            && self
+                .store
+                .read(cx)
+                .state()
+                .history(key)
+                .is_some_and(|h| h.messages().len() > model::history::PAGE_WINDOW)
+            && let Some(message) = self
+                .shown
+                .get(self.list.logical_scroll_top().item_ix)
+                .or_else(|| self.shown.last())
+        {
+            self.store
+                .update(cx, |store, _| store.trim_history(key, message.id));
+        }
+        let Some(history) = self.store.read(cx).state().history(key) else {
             return;
         };
+        self.synced_revision = Some(history.revision());
         let pinned;
         let thread;
         let scheduled;
@@ -746,7 +776,13 @@ impl HistoryView {
             .and_then(|history| history.find(chat, id))
         {
             Some(message) => Replied::Loaded(message),
-            None if self.missing_references.contains(&(chat, id)) => Replied::Deleted,
+            None if state
+                .history(self.key())
+                .is_some_and(|h| h.was_deleted(chat, id))
+                || self.missing_references.contains(&(chat, id)) =>
+            {
+                Replied::Deleted
+            }
             None => Replied::Loading,
         }
     }
@@ -754,17 +790,20 @@ impl HistoryView {
     /// Fetches a replied or pinned message that is not loaded, once.
     fn ensure_reference(&mut self, chat: ChatId, id: MessageId, cx: &mut Context<Self>) {
         let state = self.store.read(cx).state();
-        let is_known = state
-            .history(self.key())
-            .is_some_and(|history| history.find(chat, id).is_some());
+        let is_known = state.history(self.key()).is_some_and(|history| {
+            history.was_deleted(chat, id) || history.find(chat, id).is_some()
+        });
         if is_known || !self.requested_references.insert((chat, id)) {
             return;
         }
+        self.store
+            .update(cx, |store, _| store.request_reference(self.key(), chat, id));
         let task = crate::store::spawn(self.store.read(cx).session().message(chat, id), cx);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(message) => {
+                    this.requested_references.remove(&(chat, id));
                     let history = this.key();
                     this.store
                         .update(cx, |store, cx| store.add_reference(history, message, cx));
@@ -844,6 +883,11 @@ impl Render for HistoryView {
         let focus = self.focus.clone();
         // shortcut: a plain color instead of the chat wallpaper, which comes with backgrounds in M6.
         let has_field = is_chat && self.search.is_none();
+        let (buttons, inset) = if is_chat {
+            self.corner_buttons(cx)
+        } else {
+            (Vec::new(), px(0.))
+        };
         let can_attach = has_field
             && self.store.read(cx).state().chats().writing(self.chat)
                 == model::rights::Writing::Field;
@@ -887,6 +931,8 @@ impl Render for HistoryView {
                     .on_scroll(cx.listener(|this, event, window, cx| {
                         this.on_history_scroll(event, Self::schedule_swipe_reply, window, cx);
                     }))
+                    // GPUI's list applies vertical padding only.
+                    .pr(inset)
                     .child(
                         list(self.list.clone(), move |index, _, cx: &mut App| {
                             weak.update(cx, |this, cx| this.item(index, cx))
@@ -908,12 +954,7 @@ impl Render for HistoryView {
                         )
                     })
                     // shortcut: no down button in the pinned section; it comes with the section stack (M8).
-                    .children(
-                        is_chat
-                            .then(|| self.corner_buttons(cx))
-                            .into_iter()
-                            .flatten(),
-                    ),
+                    .children(buttons),
             )
             .children(self.pinned_section_button(cx))
             .children(self.search_results_bar(cx))

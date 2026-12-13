@@ -604,6 +604,24 @@ impl Chats {
         }
     }
 
+    /// Only trim after the last open history has released its file ids.
+    /// Userpics embedded in the directory may not get another update.
+    pub(crate) fn trim_files(&mut self) {
+        if self.files.len() <= 4096 {
+            return;
+        }
+        let photos: std::collections::HashSet<_> = self
+            .chats
+            .values()
+            .filter_map(|c| c.photo.as_ref())
+            .chain(self.users.values().filter_map(|u| u.photo.as_ref()))
+            .flat_map(|p| [p.small.id, p.big.id])
+            .collect();
+        self.files
+            .retain(|id, f| f.is_downloading || f.is_uploading || photos.contains(id));
+        self.files.shrink_to(2048);
+    }
+
     /// Learns a photo's files from the copies TDLib embeds in chats and
     /// users: one downloaded in an earlier run gets no `updateFile`. A file
     /// already known keeps its state unless only the copy has it on disk.
@@ -864,6 +882,19 @@ mod tests {
             is_uploading: false,
             prefix: crate::file::Prefix::default(),
         }
+    }
+
+    #[test]
+    fn file_trim_keeps_active_transfers() {
+        let mut chats = Chats::default();
+        for id in 0..5000 {
+            let mut file = photo_file(id, None);
+            file.is_downloading = id == 1;
+            chats.apply(Change::File(file));
+        }
+        chats.trim_files();
+        assert!(chats.file(FileId(1)).is_some());
+        assert!(chats.files.len() < 5000);
     }
 
     #[test]

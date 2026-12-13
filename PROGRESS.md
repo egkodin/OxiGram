@@ -1,5 +1,50 @@
 # Progress
 
+## Local security and performance follow-up (2026-12-13)
+
+- Permanent deletes invalidate replies in open chats and block late pages,
+  pins and reply lookups. A pending reply keeps content edits received while
+  loading. Replacing a TDLib session resets the store and rejects stale
+  avatar, emoji and reaction completions. Recent hashtags belong to one
+  account slot. Legacy shared tags have no known owner and are ignored.
+- Database keys live in the system vault. The optional passcode covers all
+  accounts in this profile. It gates the main window, suppresses new banner
+  previews and locks after five idle minutes or a window close. Local media
+  files and JSON settings remain outside database encryption. See
+  [profile recovery](docs/build.md#local-profiles-and-lock).
+- The updater verifies an Ed25519 signature bound to the exact release
+  archive before downloading it. The final bytes must match its size and
+  SHA-256. No embedded publisher key disables automatic checks. See
+  [offline signing and key rotation](docs/build.md#publisher-setup).
+- TDLib projection moves to ordered background batches. Per-account queues
+  have limits and resync on overflow. A stalled client cannot block reply
+  delivery to another client. Paused playback waits for an event. Atomic
+  settings writes run serially off the UI thread and flush on quit.
+- History revision tracking skips unrelated list diffs. The loaded window
+  trims around the visible row. Navigation buttons reserve horizontal space.
+  Decoded image caches share a 48 MiB soft budget. The FFmpeg cache check
+  rejects moved pkg-config paths and incomplete static archives.
+- Before, app → session used a fixed empty database key and settings writes
+  ran inside GPUI. Now app → system vault and app → typed session own the
+  database handoff. Window and privacy settings → passcode form → account
+  lock policy share one profile state. Settings → background writer owns
+  atomic persistence. No model or UI code calls the credential store.
+- macOS arm64, locked workspace, all features. Formatting, strict Clippy,
+  491 tests, seven additional offline checks and docs with warnings denied
+  passed. The GPUI keyboard fixture creates and unlocks a code. Native TDLib
+  fixtures reject a missing key, reopen an encrypted database and retry a
+  legacy database. OpenSSL 3 verified a disposable signature. Architecture
+  checks found no issues under macOS, Linux and Windows configurations.
+- RustSec found no known vulnerabilities in 786 locked packages. The four
+  yanked versions were updated. Ten unmaintained-package warnings remain
+  across chrono, paste, rustybuzz, ttf-parser, zbus_names, zvariant and
+  zvariant_derive. All cargo-deny checks passed with 37 duplicate-version
+  warnings. Rust reports future incompatibility in block 0.1.6.
+- Pending verification includes native Linux and Windows builds, OS vault
+  prompts, authorized migration and reopening, a published signed upgrade,
+  live overload recovery and a signed-in media and background soak. No real
+  Telegram session or publishing credential was used. See [measurements](docs/perf.md).
+
 ## OxiGram 0.1.8
 
 - Includes the desktop stability follow-up below.

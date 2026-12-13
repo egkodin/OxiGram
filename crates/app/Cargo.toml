@@ -12,6 +12,9 @@ publish.workspace = true
 runtime-shaders = ["gpui_platform/runtime_shaders"]
 
 [dependencies]
+base64.workspace = true
+ed25519-dalek = "3.0.0"
+getrandom = "0.4.3"
 anyhow.workspace = true
 features.workspace = true
 futures.workspace = true
@@ -39,10 +42,12 @@ tracing-subscriber.workspace = true
 ui.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
 ksni = { version = "0.3.7", default-features = false, features = ["async-io"] }
 notify-rust = "4.18.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSString"] }
@@ -51,7 +56,7 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 gpui_macos = { git = "https://github.com/zed-industries/zed", rev = "876c1b0c5fb0ed7c15703a1955ef4b3580bd73fa" }
 
 [target.'cfg(windows)'.dependencies]
-base64.workspace = true
+keyring = { version = "3.6.3", features = ["windows-native"] }
 windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications"] }
 windows-registry = "0.6.1"
 

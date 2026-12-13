@@ -296,13 +296,8 @@ fn play_button(player: &Entity<Player>, is_paused: bool, cx: &App) -> AnyElement
         .on_click(move |_, _, cx| {
             player.update(cx, |player, cx| {
                 if let Some(playing) = &player.playing {
-                    if playing.sound.is_paused() {
-                        playing.sound.resume();
-                    } else {
-                        playing.sound.pause();
-                    }
+                    player.toggle(playing.chat, playing.message, cx);
                 }
-                cx.notify();
             });
         })
         .into_any_element()

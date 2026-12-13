@@ -55,8 +55,8 @@ impl State {
             Event::SuggestedLanguage(language) => self.suggested_language = language,
             Event::Me(user) => self.me = Some(user),
             Event::Chats(change) => {
-                for history in self.histories.values_mut() {
-                    history.observe(&change);
+                for (key, history) in &mut self.histories {
+                    history.observe(key.chat, &change);
                 }
                 self.chats.apply(change);
             }
@@ -65,12 +65,12 @@ impl State {
             Event::UnreadMessages(unread) => self.unread_messages = unread,
             Event::Messages(change) => {
                 let chat = change.chat();
-                for (_, history) in self
-                    .histories
-                    .iter_mut()
-                    .filter(|(key, _)| key.chat == chat)
-                {
-                    history.apply(change.clone());
+                for (key, history) in &mut self.histories {
+                    if key.chat == chat {
+                        history.apply(change.clone());
+                    } else if let crate::history::Change::Deleted { messages, .. } = &change {
+                        history.forget(chat, messages, false);
+                    }
                 }
             }
         }
@@ -106,12 +106,21 @@ impl State {
 
     pub fn close_history(&mut self, key: Key) {
         self.histories.remove(&key);
+        if self.histories.is_empty() {
+            self.chats.trim_files();
+        }
     }
 
     /// Adds a loaded page to an open chat's history.
     pub fn add_history_page(&mut self, key: Key, page: Page, messages: Vec<Message>) {
         if let Some(history) = self.histories.get_mut(&key) {
             history.add_page(page, messages);
+        }
+    }
+
+    pub fn trim_history(&mut self, key: Key, anchor: crate::MessageId) {
+        if let Some(history) = self.histories.get_mut(&key) {
+            history.trim_around(anchor);
         }
     }
 
@@ -133,6 +142,12 @@ impl State {
     pub fn set_scheduled(&mut self, key: Key, messages: Vec<Message>) {
         if let Some(history) = self.histories.get_mut(&key) {
             history.set_scheduled(messages);
+        }
+    }
+
+    pub fn request_reference(&mut self, key: Key, chat: ChatId, id: crate::MessageId) {
+        if let Some(history) = self.histories.get_mut(&key) {
+            history.request_reference(chat, id);
         }
     }
 
@@ -159,6 +174,65 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleted_replies_cannot_return_from_another_chat_or_late_page() {
+        use crate::{
+            MessageId,
+            history::Change,
+            message::{Content, Sender},
+        };
+        let mut state = State::default();
+        let chat = ChatId(1);
+        let id = MessageId(3);
+        let msg = Message::new(id, chat, Sender::User(UserId(1)), Content::Unsupported);
+        for key in [chat.into(), ChatId(2).into()] {
+            state.open_history(key);
+            state.add_reference(key, msg.clone());
+        }
+        state.add_history_page(chat.into(), Page::Newest, vec![msg.clone()]);
+        state.apply(Event::Messages(Change::Deleted {
+            chat,
+            messages: vec![id],
+        }));
+        state.add_history_page(chat.into(), Page::Newest, vec![msg.clone()]);
+        for key in [chat.into(), ChatId(2).into()] {
+            state.add_reference(key, msg.clone());
+            assert!(state.history(key).unwrap().find(chat, id).is_none());
+        }
+    }
+
+    #[test]
+    fn cross_chat_edits_win_over_an_older_lookup_result() {
+        use crate::{
+            MessageId,
+            message::{Content, Sender},
+        };
+        let mut state = State::default();
+        let owner = ChatId(1);
+        let other = ChatId(2);
+        let id = MessageId(3);
+        state.open_history(owner.into());
+        let message = |chat| Message::new(id, chat, Sender::User(UserId(1)), Content::Unsupported);
+        state.add_history_page(owner.into(), Page::Newest, vec![message(owner)]);
+        state.request_reference(owner.into(), other, id);
+        let edited = Content::Text {
+            text: Default::default(),
+            preview: None,
+        };
+        state.apply(Event::Chats(crate::chats::Change::MessageContent {
+            chat: other,
+            message: id,
+            content: Box::new(edited.clone()),
+        }));
+        state.add_reference(owner.into(), message(other));
+        let history = state.history(owner.into()).unwrap();
+        assert_eq!(history.find(other, id).unwrap().content, edited);
+        assert_eq!(
+            history.find(owner, id).unwrap().content,
+            Content::Unsupported
+        );
+    }
 
     #[test]
     fn signing_out_drops_a_pending_terms_update() {
