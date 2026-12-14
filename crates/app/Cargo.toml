@@ -12,6 +12,7 @@ publish.workspace = true
 runtime-shaders = ["gpui_platform/runtime_shaders"]
 
 [dependencies]
+hkdf = "0.12.4"
 base64.workspace = true
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.3"

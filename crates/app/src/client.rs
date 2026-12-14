@@ -7,9 +7,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use features::accounts::Start;
+use features::lang::tr;
 use features::{AccountId, Accounts, Store};
 use futures::{SinkExt as _, Stream as _, StreamExt as _};
 use gpui::{App, AppContext as _, AsyncApp, Entity, WeakEntity};
+use i18n::key;
+use model::proxies::Proxy;
 use model::{Event, Parameters, Session, auth};
 
 use crate::{desktop, notifications::AccountNotifications, paths, shutdown};
@@ -20,6 +23,7 @@ struct Connection {
     /// The first account's; the others differ in their directories.
     parameters: Parameters,
     data: PathBuf,
+    proxy: Option<Proxy>,
 }
 
 impl Connection {
@@ -54,6 +58,7 @@ pub(crate) fn start(
     runtime: tg::Runtime,
     parameters: Parameters,
     data: PathBuf,
+    proxy: Option<Proxy>,
     cx: &mut App,
 ) -> Entity<Accounts> {
     shutdown::init(cx, Some(runtime.stopper()));
@@ -61,6 +66,7 @@ pub(crate) fn start(
         runtime,
         parameters,
         data,
+        proxy,
     });
     let start: Start = {
         let connection = connection.clone();
@@ -124,6 +130,7 @@ fn pump(
             .read_with(cx, |store, _| store.session().clone());
         let mut configured = false;
         let mut migration = None;
+        let mut archive_keys = None;
         let mut was_signed_in = false;
         let mut notifications = AccountNotifications::default();
         // Never log events: they carry message text.
@@ -137,6 +144,11 @@ fn pump(
                 if !configured && matches!(event, Event::Auth(auth::State::WaitParameters)) {
                     let parameters = (*client.parameters).clone();
                     let opening = session.clone();
+                    let proxy = client
+                        .connection
+                        .proxy
+                        .as_ref()
+                        .map(|proxy| session.prepare_managed_proxy(proxy));
                     let result = cx
                         .background_executor()
                         .spawn(async move {
@@ -152,7 +164,21 @@ fn pump(
                         failed = true;
                         continue;
                     };
+                    if let Some(proxy) = proxy
+                        && proxy.await.is_err()
+                    {
+                        let (title, detail) = cx.update(|cx| {
+                            (
+                                tr(cx, key::oxigram_proxy_setup_failed),
+                                tr(cx, key::oxigram_proxy_setup_detail),
+                            )
+                        });
+                        startup_error(cx, &title, &detail).await;
+                        failed = true;
+                        continue;
+                    }
                     configured = true;
+                    archive_keys = Some(database.0.archive_keys());
                     migration = Some(database);
                     cx.update(|cx| features::lang::load(&session, cx));
                 }
@@ -170,6 +196,16 @@ fn pump(
                         failed = true;
                         continue;
                     }
+                }
+                if let Event::Me(owner) = &event
+                    && owner.0 > 0
+                    && let Some(keys) = &archive_keys
+                {
+                    let mut key = [0; 32];
+                    keys.expand(&owner.0.to_le_bytes(), &mut key)
+                        .expect("32 bytes fit HKDF");
+                    let directory = paths::account_dir(&client.connection.data, client.id.0);
+                    Store::load_deleted_archive(&client.store, directory, *owner, key, cx).await;
                 }
                 was_signed_in |= matches!(event, Event::Auth(auth::State::Ready));
                 cx.update(|cx| {
@@ -200,6 +236,12 @@ fn pump(
                     .timer(std::time::Duration::from_millis(1))
                     .await;
             }
+        }
+        if let Some(write) = client
+            .store
+            .update(cx, |store, _| store.finish_deleted_archive())
+        {
+            write.await;
         }
         closed_sender.send(()).ok();
         cx.update(|cx| closed(&client, was_signed_in && !session.overloaded(), cx));
@@ -276,13 +318,21 @@ fn restart(client: &Rc<Client>, cx: &mut App) {
 }
 
 async fn database_error(cx: &mut AsyncApp) {
-    tracing::error!("cannot unlock or secure profile; check the system credential store");
+    startup_error(
+        cx,
+        "OxiGram cannot unlock the local database",
+        "Unlock the system credential store and restart OxiGram. Keep the profile and its original key together.",
+    ).await;
+}
+
+async fn startup_error(cx: &mut AsyncApp, title: &str, detail: &str) {
+    tracing::error!("{title}");
     if let Some(window) = cx.update(desktop::visible_window)
         && let Ok(prompt) = window.update(cx, |_, window, cx| {
             window.prompt(
                 gpui::PromptLevel::Critical,
-                "OxiGram cannot unlock the local database",
-                Some("Unlock the system credential store and restart OxiGram. Keep the profile and its original key together."),
+                title,
+                Some(detail),
                 &[gpui::PromptButton::ok("Quit")],
                 cx,
             )
@@ -291,6 +341,26 @@ async fn database_error(cx: &mut AsyncApp) {
         let _ = prompt.await;
     }
     cx.update(shutdown::quit);
+}
+
+/// The desktop may recreate its window while the proxy keeps running.
+pub(crate) fn watch_proxy(mut proxy: crate::tg_ws_proxy::RunningProxy, cx: &mut App) {
+    const INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(INTERVAL).await;
+            match proxy.try_wait() {
+                Ok(None) => continue,
+                Ok(Some(status)) => tracing::warn!(%status, "local Telegram proxy stopped"),
+                Err(error) => {
+                    tracing::warn!(kind = ?error.kind(), "cannot monitor local Telegram proxy")
+                }
+            }
+            break;
+        }
+        desktop::proxy_stopped(cx).await;
+    })
+    .detach();
 }
 
 #[cfg(test)]

@@ -101,6 +101,13 @@ pub(super) fn prepare(dir: &Path) -> anyhow::Result<Database> {
 }
 
 impl Database {
+    pub(super) fn archive_keys(&self) -> hkdf::Hkdf<sha2::Sha256> {
+        hkdf::Hkdf::new(
+            Some(b"OxiGram deleted messages v1"),
+            self.key.expose().as_bytes(),
+        )
+    }
+
     /// The encrypted open is always tried first, even after an interrupted migration.
     pub(super) async fn open(&self, session: &Session, p: &Parameters) -> anyhow::Result<bool> {
         match session.set_parameters(p, &self.key).await {
@@ -133,16 +140,9 @@ mod tests {
     use model::{Environment, Parameters, Secret, Session, Views};
     use td_api::functions::{Close, SetLogVerbosityLevel};
 
-    #[test]
-    #[ignore = "disposable local TDLib database, no account"]
-    fn encrypted_database_reopens_only_with_its_key() {
-        tg::execute(&SetLogVerbosityLevel {
-            new_verbosity_level: 0,
-        })
-        .unwrap();
-        let temp = tempfile::tempdir().unwrap();
+    fn parameters(temp: &tempfile::TempDir) -> Parameters {
         let dir = |name: &str| temp.path().join(name).to_string_lossy().into_owned();
-        let p = Parameters {
+        Parameters {
             environment: Environment::Test,
             database_directory: dir("db"),
             files_directory: dir("media"),
@@ -154,7 +154,75 @@ mod tests {
             system_version: "1".into(),
             application_version: "1".into(),
             views: Views::Withhold,
+        }
+    }
+
+    #[test]
+    #[ignore = "opens a disposable encrypted database with loopback proxies"]
+    fn managed_proxy_rotates_on_reopen_and_preserves_manual_entries() {
+        use model::proxies::{Proxy, ProxyKind};
+        use std::net::{Ipv4Addr, TcpListener};
+
+        tg::execute(&SetLogVerbosityLevel {
+            new_verbosity_level: 0,
+        })
+        .unwrap();
+        let db = super::Database {
+            key: Secret::new(STANDARD.encode([9; 32])),
+            pending: None,
         };
+        let temp = tempfile::tempdir().unwrap();
+        let params = parameters(&temp);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let endpoint = |byte: u8| Proxy {
+            server: Ipv4Addr::LOCALHOST.to_string(),
+            port: listener.local_addr().unwrap().port(),
+            kind: ProxyKind::Mtproto {
+                secret: "dd".to_owned() + &format!("{byte:02x}").repeat(16),
+            },
+        };
+        let manual = endpoint(3);
+        let runtime = tg::Runtime::start().unwrap();
+        for launch in [1, 2] {
+            let (client, mut updates) = runtime.create_client();
+            let session = Session::new(client.clone());
+            let current = endpoint(launch);
+            let configured = session.prepare_managed_proxy(&current);
+            assert!(!block_on(db.open(&session, &params)).unwrap());
+            block_on(configured).unwrap();
+            let saved = block_on(session.proxies()).unwrap();
+            assert_eq!(saved.iter().filter(|entry| entry.is_enabled).count(), 1);
+            assert!(
+                saved
+                    .iter()
+                    .any(|entry| entry.is_enabled && entry.proxy == current)
+            );
+            if launch == 1 {
+                block_on(session.add_proxy(&manual)).unwrap();
+            } else {
+                assert_eq!(saved.len(), 2);
+                assert!(
+                    saved
+                        .iter()
+                        .any(|entry| !entry.is_enabled && entry.proxy == manual)
+                );
+            }
+            block_on(client.request(&Close {})).unwrap();
+            block_on(async { while updates.next().await.is_some() {} });
+        }
+        runtime.stopper().stop();
+    }
+
+    #[test]
+    #[ignore = "disposable local TDLib database, no account"]
+    fn encrypted_database_reopens_only_with_its_key() {
+        tg::execute(&SetLogVerbosityLevel {
+            new_verbosity_level: 0,
+        })
+        .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let p = parameters(&temp);
+        let dir = |name: &str| temp.path().join(name).to_string_lossy().into_owned();
         let runtime = tg::Runtime::start().unwrap();
         let key = Secret::new(STANDARD.encode([9; 32]));
         let mut results = Vec::new();

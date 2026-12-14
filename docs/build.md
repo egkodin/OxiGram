@@ -81,6 +81,51 @@ credentials and start the client:
 )
 ```
 
+## Optional local tg-ws-proxy
+
+OxiGram can launch [Flowseal tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
+and configure TDLib for each account. This is a separate Python process.
+The adapter uses internal APIs from version 1.12.0, so install the pinned
+commit in a virtual environment. For macOS, use Python 3.13 and the build
+environment above.
+
+```bash
+venv="$HOME/.venvs/oxigram-tg-ws-proxy"
+python3.13 -m venv "$venv"
+"$venv/bin/python" -m pip install \
+  'tg-ws-proxy @ git+https://github.com/Flowseal/tg-ws-proxy.git@3fc8b9ee984fc36f52d59b2323735dc8d681864d'
+export OXIGRAM_TG_WS_PROXY_PYTHON="$venv/bin/python"
+cargo run --locked -p oxigram --features runtime-shaders,media/static-ffmpeg -- --check-tg-ws-proxy
+```
+
+The check opens a temporary loopback listener, prints its address and exits.
+It needs no API credentials and does not test connectivity to Telegram.
+If startup fails, check the absolute Python path and the installed version.
+
+With the variable exported, repeat [Run from source](#run-from-source).
+The managed profile lives under `tg-ws-proxy/` in the data directory,
+including when you set `OXIGRAM_DATA_DIR`. Sign in and configure the local
+passcode separately for that profile. TDLib remembers its selected proxy,
+so this keeps the regular profile's proxy settings intact.
+
+Each launch uses a new local port and secret. The helper connects to
+Telegram over WebSocket with TCP fallback. Public Cloudflare fallback and
+domain refresh are disabled. `OXIGRAM_TEST_DC=1` uses test servers via TCP.
+Changing proxy settings manually can change the active route until the next
+startup. Release checks and downloads use their existing network path.
+
+Closing the window can leave the helper running in the tray. If the helper
+stops, the next active window offers to restart OxiGram. Quit OxiGram and
+run `unset OXIGRAM_TG_WS_PROXY_PYTHON` before restarting to use the regular
+profile again.
+
+Run the additional loopback and disposable database tests sequentially
+because TDLib has one receiver per process.
+
+```bash
+cargo test --locked -p oxigram --bin oxigram --features runtime-shaders,media/static-ffmpeg -- --ignored --test-threads=1
+```
+
 ## Local profiles and lock
 
 Each account needs access to its system credential store (macOS Keychain,
@@ -213,3 +258,36 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 Update `docs/parity.md` when a feature's status changes, then run
 `scripts/update-roadmap.sh` to regenerate the checklist.
+
+## Local deleted messages
+
+Open a chat’s top-right menu and choose **Deleted messages → Save in this chat**.
+This is off by default. It covers the whole chat, including topics. The list
+shows the latest observed text, sender and original time after TDLib reports
+a permanent deletion. It cannot retrieve messages the client never saw or
+tell who deleted them. Anyone with access to the unlocked profile can read
+the list. Respect other participants’ expectations and review the
+[Telegram API terms](https://core.telegram.org/api/terms) before distribution.
+
+The client keeps up to 512 eligible incoming texts in memory across watched
+chats per account. Restarting drops these candidates. Messages loaded again
+can qualify again. Secret chats, protected content, timers, outgoing messages,
+media, cache evictions and text over 16 KiB are excluded. The newest 256
+deleted copies per account and the chat choices are encrypted locally with
+XChaCha20-Poly1305. The key derives from the profile credential and account ID.
+The account directory contains `deleted-messages-<user-id>.bin`. The filename
+reveals the numeric ID. Regular and managed proxy profiles have separate files.
+The client leaves an unreadable archive untouched. Restore the matching profile
+credential and file to reopen it. Old plaintext files are never imported.
+
+**Stop saving** discards pending candidates for this chat. **Clear archive**
+permanently removes its saved copies after confirmation and leaves the
+saving preference unchanged. Use both to stop and erase local history.
+Neither action sends a request to Telegram.
+
+Run the offline archive checks from the configured build environment.
+
+```bash
+cargo test --locked -p features --features media/static-ffmpeg archive
+cargo test --locked -p model event::tests
+```

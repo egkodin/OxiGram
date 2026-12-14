@@ -5,9 +5,10 @@ use std::fmt;
 use std::future::Future;
 
 use futures::FutureExt as _;
-use td_api::enums::ProxyType;
+use td_api::enums::{NetworkType, ProxyType};
 use td_api::functions::{
     AddProxy, DisableProxy, EditProxy, EnableProxy, GetProxies, PingProxy, RemoveProxy,
+    SetNetworkType,
 };
 use td_api::types as td;
 
@@ -113,7 +114,53 @@ fn saved(added: td::AddedProxy) -> Option<SavedProxy> {
     })
 }
 
+const MANAGED_PROXY_COMMENT: &str = "OxiGram managed tg-ws-proxy";
+
 impl Session {
+    /// Queues the proxy before TDLib initializes. Networking resumes once TDLib
+    /// has accepted it. Call before sending the client's startup parameters.
+    pub fn prepare_managed_proxy(
+        &self,
+        proxy: &Proxy,
+    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+        let client = self.client().clone();
+        let offline = client.request(&SetNetworkType {
+            r#type: Some(Box::new(NetworkType::None(td::NetworkTypeNone {}))),
+        });
+        let add = client.request(&AddProxy {
+            proxy: Box::new(proxy.to_td()),
+            enable: true,
+            comment: MANAGED_PROXY_COMMENT.to_owned(),
+        });
+        async move {
+            offline.await?;
+            let active = add.await?;
+            client.request(&SetNetworkType { r#type: None }).await?;
+            let Ok(saved) = client.request(&GetProxies {}).await else {
+                tracing::warn!("could not list obsolete managed proxies");
+                return Ok(());
+            };
+            for entry in saved.proxies {
+                if entry.id == active.id
+                    || entry.is_enabled
+                    || entry.comment != MANAGED_PROXY_COMMENT
+                    || entry.proxy.server != "127.0.0.1"
+                    || !matches!(*entry.proxy.r#type, ProxyType::Mtproto(_))
+                {
+                    continue;
+                }
+                if client
+                    .request(&RemoveProxy { proxy_id: entry.id })
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("could not remove an obsolete managed proxy");
+                }
+            }
+            Ok(())
+        }
+    }
+
     // shortcut: web proxies (`proxyTypeWeb`) saved elsewhere are left out of the list; add them with the WEB type.
     pub fn proxies(
         &self,

@@ -17195,6 +17195,30 @@ You paid {count} Star.
 You paid {count} Stars.
 oxigram_app_name
 OxiGram
+oxigram_deleted_about
+When enabled, this device keeps encrypted copies of incoming text that it has seen and Telegram later deletes. Copies stay here until you clear them or newer copies replace them (256 per account).
+oxigram_deleted_clear
+Clear archive
+oxigram_deleted_clear_confirm
+Remove all saved copies for this chat from the archive?
+oxigram_deleted_clear_failed
+Could not clear the archive. Try again.
+oxigram_deleted_clearing
+Clearing the archive…
+oxigram_deleted_disable
+Stop saving
+oxigram_deleted_empty
+No deleted messages saved in this chat.
+oxigram_deleted_enable
+Save in this chat
+oxigram_deleted_messages
+Deleted messages
+oxigram_deleted_retry
+Retry saving
+oxigram_deleted_unavailable
+Saving is unavailable while this chat restricts saving or uses auto-delete.
+oxigram_deleted_write_failed
+Archive changes may be lost on restart. Check free space and retry.
 oxigram_intro_about
 Welcome to OxiGram, an unofficial
 Telegram desktop client.
@@ -17210,6 +17234,14 @@ Signing in to this number from a new device requires Telegram Premium, which onl
 Support: {email}
 oxigram_payment_form_later
 Checkout isn't in OxiGram yet. Buy it in another Telegram app.
+oxigram_proxy_setup_detail
+Check tg-ws-proxy and restart OxiGram.
+oxigram_proxy_setup_failed
+OxiGram could not configure the local proxy
+oxigram_proxy_stopped
+The local Telegram proxy stopped
+oxigram_proxy_stopped_detail
+Restart OxiGram to reconnect all accounts through the proxy.
 oxigram_settings_title
 OxiGram settings
 oxigram_update_available

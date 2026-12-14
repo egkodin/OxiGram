@@ -55,6 +55,8 @@ pub struct Message {
     pub schedule: Option<Schedule>,
     /// Set on view-once and timed media (`ttl_seconds`).
     pub self_destruct: Option<SelfDestruct>,
+    /// True when the chat's auto-delete timer applies to this message.
+    pub has_auto_delete: bool,
 }
 
 /// When opened media goes (`MessageSelfDestructType`).
@@ -754,6 +756,7 @@ impl Message {
             reactions: None,
             schedule: None,
             self_destruct: None,
+            has_auto_delete: false,
         }
     }
 }
