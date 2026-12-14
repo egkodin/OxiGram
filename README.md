@@ -25,6 +25,6 @@ Chat folders, multiple accounts, conversation search, reactions, stickers, GIFs,
 
 ## Documentation
 
-[Build from source](docs/build.md) · [Roadmap](docs/roadmap.md) · [Performance](docs/perf.md)
+[Build from source](docs/build.md) · [Roadmap](docs/roadmap.md) · [Performance](docs/perf.md) · [Contributing](CONTRIBUTING.md)
 
 [GPL-3.0-or-later](LICENSE) · [Third-party notices](NOTICE.md)
