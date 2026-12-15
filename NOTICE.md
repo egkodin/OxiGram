@@ -55,6 +55,13 @@ Levin and Arseny Smirnov, is distributed under the Boost Software License 1.0.
 `crates/td-api/tl/td_api.tl` is copied from TDLib at the commit in
 `tdlib/COMMIT`.
 
+## Managed Telegram proxy
+
+OxiGram uses [tg-ws-proxy-rs](https://github.com/valnesfjord/tg-ws-proxy-rs),
+an MIT-licensed Rust port of [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy).
+The embedded Mozilla trust-anchor data in `webpki-roots` is distributed
+under [CDLA-Permissive-2.0](https://cdla.dev/permissive-2-0/).
+
 ## Opus
 
 Voice messages are encoded with libopus (<https://opus-codec.org>), Copyright

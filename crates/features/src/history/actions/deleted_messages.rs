@@ -117,6 +117,7 @@ impl Render for DeletedMessagesBox {
         let text_width = box_width - px_of(BOX_PADDING.left) * 2.0;
         let rows: Vec<_> = archive
             .into_iter()
+            .filter(|_| allowed)
             .flat_map(|archive| archive.entries(self.key.chat))
             .enumerate()
             .map(|(index, entry)| row(index, entry, text_width))
@@ -141,7 +142,10 @@ impl Render for DeletedMessagesBox {
             .max_h(height)
             .overflow_y_scroll()
             .children(rows)
-            .children((!has_entries).then(|| div().child(tr(cx, key::oxigram_deleted_empty))));
+            .children(
+                (allowed && !has_entries && status != ArchiveStatus::ReadFailed)
+                    .then(|| div().child(tr(cx, key::oxigram_deleted_empty))),
+            );
         let entity = cx.entity();
         let controls = div()
             .flex()
@@ -161,28 +165,46 @@ impl Render for DeletedMessagesBox {
                     });
                 })
             }))
-            .children((archive.is_some() && (allowed || watching)).then(|| {
-                let entity = entity.clone();
-                let label = if watching {
-                    key::oxigram_deleted_disable
-                } else {
-                    key::oxigram_deleted_enable
-                };
-                RoundButton::new(
-                    "deleted-messages-toggle",
-                    &DEFAULT_BOX.button,
-                    tr(cx, label),
-                )
-                .on_click(move |_, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store.set_archive_watching(this.key, !watching, cx);
-                        });
-                    });
-                })
-            }))
             .children(
-                (has_entries && !matches!(status, ArchiveStatus::Clearing { .. })).then(|| {
+                (archive.is_some()
+                    && (allowed || watching)
+                    && (watching
+                        || !matches!(
+                            status,
+                            ArchiveStatus::WritePending
+                                | ArchiveStatus::WriteFailed
+                                | ArchiveStatus::Clearing { .. }
+                        )))
+                .then(|| {
+                    let entity = entity.clone();
+                    let label = if watching {
+                        key::oxigram_deleted_disable
+                    } else {
+                        key::oxigram_deleted_enable
+                    };
+                    RoundButton::new(
+                        "deleted-messages-toggle",
+                        &DEFAULT_BOX.button,
+                        tr(cx, label),
+                    )
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.store.update(cx, |store, cx| {
+                                store.set_archive_watching(this.key, !watching, cx);
+                            });
+                        });
+                    })
+                }),
+            )
+            .children(
+                (has_entries
+                    && !matches!(
+                        status,
+                        ArchiveStatus::Clearing { .. }
+                            | ArchiveStatus::WritePending
+                            | ArchiveStatus::WriteFailed
+                    ))
+                .then(|| {
                     RoundButton::new(
                         "deleted-messages-clear",
                         &DEFAULT_BOX.button,
@@ -219,8 +241,14 @@ impl Render for DeletedMessagesBox {
                         ArchiveStatus::ClearFailed(chat) if chat == self.key.chat => {
                             Some(div().child(tr(cx, key::oxigram_deleted_clear_failed)))
                         }
+                        ArchiveStatus::WritePending => {
+                            Some(div().child(tr(cx, key::oxigram_deleted_saving)))
+                        }
                         ArchiveStatus::WriteFailed => {
                             Some(div().child(tr(cx, key::oxigram_deleted_write_failed)))
+                        }
+                        ArchiveStatus::ReadFailed => {
+                            Some(div().child(tr(cx, key::oxigram_deleted_read_failed)))
                         }
                         _ => None,
                     })

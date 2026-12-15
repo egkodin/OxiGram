@@ -32,11 +32,14 @@
 "oxigram_deleted_enable" = "Save in this chat";
 "oxigram_deleted_disable" = "Stop saving";
 "oxigram_deleted_about" = "When enabled, this device keeps encrypted copies of incoming text that it has seen and Telegram later deletes. Copies stay here until you clear them or newer copies replace them (256 per account).";
-"oxigram_deleted_unavailable" = "Saving is unavailable while this chat restricts saving or uses auto-delete.";
+"oxigram_deleted_unavailable" = "The archive is unavailable in secret chats.";
 "oxigram_deleted_empty" = "No deleted messages saved in this chat.";
 "oxigram_deleted_clear" = "Clear archive";
 "oxigram_deleted_clear_confirm" = "Remove all saved copies for this chat from the archive?";
 "oxigram_deleted_clearing" = "Clearing the archive…";
 "oxigram_deleted_clear_failed" = "Could not clear the archive. Try again.";
-"oxigram_deleted_write_failed" = "Archive changes may be lost on restart. Check free space and retry.";
+"oxigram_deleted_write_failed" = "Archive changes were not saved. Retry before quitting; the last saved settings may return on restart.";
 "oxigram_deleted_retry" = "Retry saving";
+
+"oxigram_deleted_saving" = "Saving archive settings…";
+"oxigram_deleted_read_failed" = "Cannot open the local archive. The file was left untouched. Restore the original archive and profile key from a backup, then restart OxiGram.";

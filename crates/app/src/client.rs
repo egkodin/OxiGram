@@ -61,7 +61,7 @@ pub(crate) fn start(
     proxy: Option<Proxy>,
     cx: &mut App,
 ) -> Entity<Accounts> {
-    shutdown::init(cx, Some(runtime.stopper()));
+    shutdown::set_stopper(cx, runtime.stopper());
     let connection = Rc::new(Connection {
         runtime,
         parameters,
@@ -344,19 +344,32 @@ async fn startup_error(cx: &mut AsyncApp, title: &str, detail: &str) {
 }
 
 /// The desktop may recreate its window while the proxy keeps running.
-pub(crate) fn watch_proxy(mut proxy: crate::tg_ws_proxy::RunningProxy, cx: &mut App) {
+pub(crate) fn watch_proxy(proxy: crate::tg_ws_proxy::RunningProxy, cx: &mut App) {
     const INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+    shutdown::set_proxy(cx, proxy);
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(INTERVAL).await;
-            match proxy.try_wait() {
-                Ok(None) => continue,
-                Ok(Some(status)) => tracing::warn!(%status, "local Telegram proxy stopped"),
-                Err(error) => {
+            let status = cx.update(|cx| {
+                if shutdown::is_quitting(cx) {
+                    return None;
+                }
+                shutdown::proxy_status(cx)
+            });
+            match status {
+                None => return,
+                Some(Ok(None)) => continue,
+                Some(Ok(Some(status))) => tracing::warn!(%status, "local Telegram proxy stopped"),
+                Some(Err(error)) => {
                     tracing::warn!(kind = ?error.kind(), "cannot monitor local Telegram proxy")
                 }
             }
             break;
+        }
+        if let Some(proxy) = cx.update(shutdown::take_proxy) {
+            cx.background_executor()
+                .spawn(async move { drop(proxy) })
+                .await;
         }
         desktop::proxy_stopped(cx).await;
     })

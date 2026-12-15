@@ -8,13 +8,14 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::Aead};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::AeadInPlace};
 use model::message::{Content, Message};
 use model::{ChatId, MessageId, UserId};
 use serde::{Deserialize, Serialize};
 
 const CANDIDATE_LIMIT: usize = 512;
 const ARCHIVE_LIMIT: usize = 256;
+const TEXT_BUDGET: usize = 1024 * 1024;
 const TEXT_LIMIT: usize = 16 * 1024;
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -49,7 +50,32 @@ impl Entry {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Saved {
     watched: BTreeSet<i64>,
-    entries: VecDeque<Entry>,
+    #[serde(with = "shared_entries")]
+    entries: VecDeque<Arc<Entry>>,
+}
+
+// Clone snapshots without duplicating message and author strings.
+mod shared_entries {
+    use super::*;
+    use serde::ser::SerializeSeq as _;
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        entries: &VecDeque<Arc<Entry>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(entries.len()))?;
+        for entry in entries {
+            seq.serialize_element(entry.as_ref())?;
+        }
+        seq.end()
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<VecDeque<Arc<Entry>>, D::Error> {
+        VecDeque::<Entry>::deserialize(deserializer)
+            .map(|entries| entries.into_iter().map(Arc::new).collect())
+    }
 }
 
 pub(crate) struct Clear {
@@ -65,13 +91,15 @@ impl Clear {
     }
 }
 
+type PendingWrite = Arc<Mutex<Option<(Arc<()>, Saved)>>>;
+
 pub(crate) struct Archive {
     owner: UserId,
     path: PathBuf,
     cipher: Arc<XChaCha20Poly1305>,
     saved: Saved,
     candidates: VecDeque<Entry>,
-    pending_write: Arc<Mutex<Option<Saved>>>,
+    pending_write: PendingWrite,
 }
 
 impl fmt::Debug for Archive {
@@ -96,8 +124,9 @@ impl Archive {
                 let (nonce, data) = bytes
                     .split_first_chunk::<24>()
                     .ok_or_else(|| io::Error::other("truncated archive"))?;
-                let plain = cipher
-                    .decrypt(nonce.into(), data)
+                let mut plain = data.to_vec();
+                cipher
+                    .decrypt_in_place(nonce.into(), b"", &mut plain)
                     .map_err(|_| io::Error::other("archive authentication failed"))?;
                 serde_json::from_slice::<Saved>(&plain)?
             }
@@ -108,6 +137,7 @@ impl Archive {
         while saved.entries.len() > ARCHIVE_LIMIT {
             saved.entries.pop_front();
         }
+        trim_saved(&mut saved.entries);
         Ok(Self {
             owner,
             path,
@@ -141,6 +171,7 @@ impl Archive {
             .iter()
             .rev()
             .filter(move |entry| entry.chat == chat.0)
+            .map(Arc::as_ref)
     }
 
     pub(crate) fn stage_clear(
@@ -163,7 +194,7 @@ impl Archive {
         clear.apply(&mut self.saved);
     }
 
-    pub(crate) fn forget_candidates(&mut self, chat: ChatId) {
+    fn forget_candidates(&mut self, chat: ChatId) {
         self.candidates.retain(|entry| entry.chat != chat.0);
     }
 
@@ -173,9 +204,7 @@ impl Archive {
         }
         let previous = self.take_candidate(message.chat, message.id);
         if message.is_outgoing
-            || !message.can_be_saved
             || message.self_destruct.is_some()
-            || message.has_auto_delete
             || message.sending.is_some()
             || message.schedule.is_some()
         {
@@ -212,6 +241,7 @@ impl Archive {
                 }
             }
             self.candidates.push_back(entry);
+            self.trim_candidates();
         }
     }
 
@@ -220,6 +250,7 @@ impl Archive {
             && entry.update_text(content)
         {
             self.candidates.push_back(entry);
+            self.trim_candidates();
         }
     }
 
@@ -250,10 +281,32 @@ impl Archive {
             if self.saved.entries.len() == ARCHIVE_LIMIT {
                 self.saved.entries.pop_front();
             }
-            self.saved.entries.push_back(entry);
+            self.saved.entries.push_back(Arc::new(entry));
+            trim_saved(&mut self.saved.entries);
             changed = true;
         }
         changed
+    }
+
+    fn trim_candidates(&mut self) {
+        if self.candidates.len() * TEXT_LIMIT <= TEXT_BUDGET {
+            return;
+        }
+        let mut bytes: usize = self.candidates.iter().map(|entry| entry.text.len()).sum();
+        while bytes > TEXT_BUDGET {
+            let Some(index) = self
+                .candidates
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.date)
+                .map(|(index, _)| index)
+            else {
+                break;
+            };
+            if let Some(entry) = self.candidates.remove(index) {
+                bytes -= entry.text.len();
+            }
+        }
     }
 
     fn take_candidate(&mut self, chat: ChatId, message: MessageId) -> Option<Entry> {
@@ -270,17 +323,40 @@ impl Archive {
         let pending = self.pending_write.clone();
         // A burst of deletions can share one disk write. Store awaits write
         // tasks in submission order so an older snapshot cannot replace a newer one.
-        *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.saved.clone());
+        let token = Arc::new(());
+        *pending.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((token.clone(), self.saved.clone()));
         async move {
-            let saved = pending
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            let Some(saved) = saved else {
-                return Ok(());
+            let saved = {
+                let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+                // Only the latest submitted task may write the latest snapshot. Its
+                // actual result is what the UI can safely acknowledge.
+                if !pending
+                    .as_ref()
+                    .is_some_and(|(current, _)| Arc::ptr_eq(current, &token))
+                {
+                    return Ok(());
+                }
+                pending.take().map(|(_, saved)| saved)
             };
-            persist(&path, &saved, &cipher)
+            if let Some(saved) = saved {
+                persist(&path, &saved, &cipher)?;
+            }
+            Ok(())
         }
+    }
+}
+
+fn trim_saved(entries: &mut VecDeque<Arc<Entry>>) {
+    if entries.len() * TEXT_LIMIT <= TEXT_BUDGET {
+        return;
+    }
+    let mut bytes: usize = entries.iter().map(|entry| entry.text.len()).sum();
+    while bytes > TEXT_BUDGET {
+        let Some(entry) = entries.pop_front() else {
+            break;
+        };
+        bytes -= entry.text.len();
     }
 }
 
@@ -291,15 +367,17 @@ fn persist(path: &Path, saved: &Saved, cipher: &XChaCha20Poly1305) -> io::Result
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
     let mut nonce = [0u8; 24];
     getrandom::fill(&mut nonce).map_err(|_| io::Error::other("system randomness unavailable"))?;
-    let plain = serde_json::to_vec(saved)?;
-    let data = cipher
-        .encrypt((&nonce).into(), plain.as_slice())
+    let mut data = serde_json::to_vec(saved)?;
+    cipher
+        .encrypt_in_place((&nonce).into(), b"", &mut data)
         .map_err(|_| io::Error::other("archive encryption failed"))?;
     file.write_all(&nonce)?;
     file.write_all(&data)?;
     file.flush()?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
+    #[cfg(unix)]
+    std::fs::File::open(directory)?.sync_all()?;
     Ok(())
 }
 
@@ -462,23 +540,38 @@ mod tests {
     }
 
     #[test]
-    fn skips_protected_timed_outgoing_and_non_text_messages() {
+    fn failure_of_latest_disable_is_not_acknowledged_by_an_obsolete_write() {
+        let root = tempfile::tempdir().expect("root");
+        let profile = root.path().join("profile");
+        let backup = root.path().join("backup");
+        std::fs::create_dir(&profile).expect("profile");
+        let chat = ChatId(1);
+        let owner = UserId(3);
+        let mut archive = load(&profile, owner).expect("archive");
+        archive.set_watching(chat, true);
+        futures::executor::block_on(archive.write()).expect("enabled on disk");
+        let obsolete = archive.write();
+        archive.set_watching(chat, false);
+        let disable = archive.write();
+        std::fs::rename(&profile, &backup).expect("simulate unavailable profile");
+        futures::executor::block_on(obsolete).expect("obsolete snapshot skipped");
+        assert!(futures::executor::block_on(disable).is_err());
+        assert!(!archive.watching(chat));
+        std::fs::rename(&backup, &profile).expect("restore profile");
+        futures::executor::block_on(archive.write()).expect("retry disable");
+        assert!(!load(&profile, owner).expect("reopen").watching(chat));
+    }
+
+    #[test]
+    fn skips_individually_self_destructing_outgoing_and_non_text_messages() {
         let directory = tempfile::tempdir().expect("create a local fixture");
         let chat = ChatId(1);
         let mut archive = load(directory.path(), UserId(3)).expect("open archive");
         archive.set_watching(chat, true);
         for message in [
             Message {
-                can_be_saved: false,
-                ..message(10)
-            },
-            Message {
                 self_destruct: Some(SelfDestruct::Immediately),
                 ..message(11)
-            },
-            Message {
-                has_auto_delete: true,
-                ..message(12)
             },
             Message {
                 is_outgoing: true,
@@ -495,6 +588,49 @@ mod tests {
         archive.observe(&message(15), String::new);
         archive.set_watching(chat, false);
         assert!(!archive.deleted(chat, &[MessageId(15)]));
+    }
+
+    #[test]
+    fn text_budget_is_shared_across_chats_and_enforced_after_loading() {
+        let profile = tempfile::tempdir().expect("profile");
+        let account = UserId(3);
+        let mut archive = load(profile.path(), account).expect("archive");
+        let chats = [ChatId(1), ChatId(2)];
+        for chat in chats {
+            archive.set_watching(chat, true);
+        }
+        let text_fixture = text(&"x".repeat(TEXT_LIMIT));
+        for id in 1..=80 {
+            let mut item = message(id);
+            item.chat = chats[usize::from(id % 2 != 0)];
+            item.date = i32::try_from(id).expect("fixture date");
+            item.content = text_fixture.clone();
+            archive.observe(&item, String::new);
+        }
+        assert_eq!(archive.candidates.len(), TEXT_BUDGET / TEXT_LIMIT);
+        assert!(archive.candidates.iter().all(|entry| entry.message > 16));
+        for id in 17..=100 {
+            let mut item = message(id);
+            item.chat = chats[usize::from(id % 2 != 0)];
+            item.date = i32::try_from(id).expect("fixture date");
+            item.content = text_fixture.clone();
+            archive.observe(&item, String::new);
+            assert!(archive.deleted(item.chat, &[item.id]));
+        }
+        assert_eq!(archive.saved.entries.len(), TEXT_BUDGET / TEXT_LIMIT);
+        // Simulate an existing profile written before the byte cap.
+        let oldest = archive.saved.entries.front().expect("entry").clone();
+        archive.saved.entries.push_front(oldest);
+        futures::executor::block_on(archive.write()).expect("persist");
+        let reopened = load(profile.path(), account).expect("reopen");
+        assert_eq!(reopened.saved.entries.len(), TEXT_BUDGET / TEXT_LIMIT);
+        assert!(
+            reopened
+                .saved
+                .entries
+                .iter()
+                .all(|entry| entry.message > 36)
+        );
     }
 
     #[test]

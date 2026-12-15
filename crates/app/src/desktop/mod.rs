@@ -182,6 +182,22 @@ pub(crate) async fn proxy_stopped(cx: &mut gpui::AsyncApp) {
     }
 }
 
+/// Updates both the current root and what a future tray reopen displays.
+pub(crate) fn set_content(cx: &mut App, content: Content) {
+    let desktop = cx.global_mut::<Desktop>();
+    desktop.content = content.clone();
+    if let Some(handle) = desktop.window {
+        let _ = handle.update(cx, |_, window, cx| match content {
+            Content::Signed(accounts) => {
+                window.replace_root(cx, |window, cx| Root::new(accounts, window, cx));
+            }
+            Content::Notice(notice) => {
+                window.replace_root(cx, |_, _| Notice { notice });
+            }
+        });
+    }
+}
+
 fn open(cx: &mut App) -> anyhow::Result<()> {
     let desktop = cx.global::<Desktop>();
     let content = desktop.content.clone();
@@ -327,6 +343,34 @@ mod tests {
             assert_ne!(restored.window_id(), first.window_id());
             show(cx);
             assert_eq!(cx.windows().len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn startup_failure_replaces_the_placeholder_and_survives_tray_reopen(cx: &mut TestAppContext) {
+        let first = start(cx, true);
+        let failure = SharedString::from("Cannot start the local proxy");
+        let check_notice = |handle: AnyWindowHandle, cx: &mut App| {
+            handle
+                .update(cx, |_, window, cx| {
+                    let notice = window.root::<Notice>().flatten().expect("notice root");
+                    assert_eq!(notice.read(cx).notice, failure);
+                })
+                .expect("reachable window");
+        };
+        cx.update(|cx| {
+            set_content(cx, Content::Notice(failure.clone()));
+            check_notice(first, cx);
+            assert_eq!(cx.windows().len(), 1);
+            assert!(!shutdown::is_quitting(cx));
+        });
+        VisualTestContext::from_window(first, cx).update(|window, _| window.remove_window());
+        cx.update(|cx| {
+            assert!(cx.windows().is_empty());
+            show(cx);
+            let restored = cx.windows()[0];
+            assert_ne!(restored.window_id(), first.window_id());
+            check_notice(restored, cx);
         });
     }
 

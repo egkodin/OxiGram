@@ -541,7 +541,9 @@ impl HistoryView {
                 chat.allows_deleted_archive()
                     || archive.watching(chat.id)
                     || archive.entries(chat.id).next().is_some()
-            });
+            })
+            || (chat.allows_deleted_archive()
+                && self.store.read(cx).archive_status() == crate::store::ArchiveStatus::ReadFailed);
         let key = self.key();
         let store = self.store.clone();
         let layers = self.layers.clone();

@@ -34,6 +34,8 @@ confidence-threshold = 0.9
 exceptions = [
     { allow = ["WTFPL"], crate = "ffmpeg-next" },
     { allow = ["WTFPL"], crate = "ffmpeg-sys-next" },
+    # Mozilla root data embedded by rustls; do not allow CDLA for code generally.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
 [licenses.private]

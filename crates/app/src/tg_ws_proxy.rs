@@ -1,4 +1,4 @@
-//! Owns the local Flowseal subprocess and its private startup handshake.
+//! Owns the native loopback MTProto proxy and its private process handshake.
 
 use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
@@ -10,7 +10,12 @@ use std::time::Duration;
 use model::Environment;
 use model::proxies::{Proxy, ProxyKind};
 
-pub(crate) const PYTHON_VAR: &str = "OXIGRAM_TG_WS_PROXY_PYTHON";
+const ENABLE_VAR: &str = "OXIGRAM_TG_WS_PROXY";
+
+pub(crate) fn enabled() -> bool {
+    matches!(std::env::var(ENABLE_VAR).as_deref(), Ok("1" | "true"))
+}
+
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_REPLY_BYTES: u64 = 64;
@@ -19,18 +24,33 @@ const MAX_REPLY_BYTES: u64 = 64;
 /// for EOF, so it exits if macOS quits GPUI without dropping Rust values.
 pub(crate) struct RunningProxy(Child);
 
-pub(crate) fn launch(python: &Path, environment: Environment) -> io::Result<(RunningProxy, Proxy)> {
+pub(crate) fn launch(environment: Environment) -> io::Result<(RunningProxy, Proxy)> {
     let mode = match environment {
         Environment::Production => "production",
         Environment::Test => "test-dc",
     };
-    RunningProxy::start(python, mode)
+    RunningProxy::start(&helper_path()?, mode)
 }
 
-/// Verify only the local listener, with outgoing connections disabled.
-pub(crate) fn check(python: &Path) -> io::Result<SocketAddrV4> {
-    let (_process, endpoint) = RunningProxy::start(python, "check")?;
+/// Verify only the local listener, with off-machine connections disabled.
+pub(crate) fn check() -> io::Result<SocketAddrV4> {
+    let (_process, endpoint) = RunningProxy::start(&helper_path()?, "check")?;
     Ok(SocketAddrV4::new(LOOPBACK, endpoint.port))
+}
+
+fn helper_path() -> io::Result<std::path::PathBuf> {
+    let executable = std::env::current_exe()?;
+    // The launcher extracts both executables side by side; a macOS bundle
+    // includes both under Contents/MacOS. Never look up a bare name on PATH.
+    let helper =
+        executable.with_file_name(format!("oxigram-proxy{}", std::env::consts::EXE_SUFFIX));
+    if !helper.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "oxigram-proxy must be installed beside OxiGram",
+        ));
+    }
+    Ok(helper)
 }
 
 impl RunningProxy {
@@ -38,27 +58,33 @@ impl RunningProxy {
         self.0.try_wait()
     }
 
-    fn start(python: &Path, mode: &str) -> io::Result<(Self, Proxy)> {
-        if !python.is_absolute() || !python.is_file() {
-            return Err(io::Error::other(format!(
-                "{PYTHON_VAR} must point to an absolute path to the Python executable in the proxy virtual environment"
-            )));
-        }
-        let mut command = Command::new(python);
+    fn start(executable: &Path, mode: &'static str) -> io::Result<(Self, Proxy)> {
+        let mut command = Command::new(executable);
         command
-            .args(["-I", "-B", "-c", include_str!("tg_ws_proxy.py"), mode])
+            .arg(mode)
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        // Keep only OS loader settings, never Telegram credentials or proxy config.
+        #[cfg(target_os = "linux")]
+        if let Some(paths) = std::env::var_os("LD_LIBRARY_PATH") {
+            command.env("LD_LIBRARY_PATH", paths);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(paths) = std::env::var_os("DYLD_LIBRARY_PATH") {
+            command.env("DYLD_LIBRARY_PATH", paths);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
 
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
-            if let Some(root) = std::env::var_os("SystemRoot") {
-                command.env("SystemRoot", root);
+            for name in ["SystemRoot", "PATH"] {
+                if let Some(value) = std::env::var_os(name) {
+                    command.env(name, value);
+                }
             }
         }
         let mut running = Self(command.spawn()?);
@@ -107,7 +133,7 @@ fn parse_ready(line: &str) -> io::Result<(u16, String)> {
         .and_then(|line| line.split_once(' '))
     else {
         return Err(io::Error::other(
-            "tg-ws-proxy did not start. Check the Python path and install the pinned tg-ws-proxy version",
+            "the native local proxy did not report readiness",
         ));
     };
     let port = port
@@ -129,11 +155,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_relative_executables_before_spawning() {
-        assert!(launch(Path::new("python"), Environment::Production).is_err());
-    }
-
-    #[test]
     fn accepts_only_a_complete_loopback_endpoint_reply() {
         let secret = "dd00000000000000000000000000000000";
         assert_eq!(
@@ -148,37 +169,6 @@ mod tests {
             String::new(),
         ] {
             assert!(parse_ready(&line).is_err());
-        }
-    }
-
-    #[test]
-    #[ignore = "requires the pinned Flowseal package in OXIGRAM_TG_WS_PROXY_PYTHON"]
-    fn starts_the_pinned_proxy_and_closes_it_with_the_parent_pipe() {
-        let python = std::env::var_os(PYTHON_VAR).expect("set the proxy Python executable");
-        let (mut first, first_endpoint) =
-            RunningProxy::start(python.as_ref(), "check").expect("first proxy starts");
-        let (second, second_endpoint) =
-            RunningProxy::start(python.as_ref(), "check").expect("second proxy starts");
-        assert_ne!(first_endpoint.port, second_endpoint.port);
-        assert!(
-            first_endpoint.kind != second_endpoint.kind,
-            "expected independent secrets"
-        );
-
-        drop(first.0.stdin.take());
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        loop {
-            if let Some(status) = first.try_wait().expect("querying the child works") {
-                assert!(status.success());
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline, "proxy still running");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        drop(second);
-
-        for port in [first_endpoint.port, second_endpoint.port] {
-            assert!(TcpStream::connect(SocketAddrV4::new(LOOPBACK, port)).is_err());
         }
     }
 }

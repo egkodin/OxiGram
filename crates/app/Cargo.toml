@@ -1,5 +1,6 @@
 [package]
 name = "oxigram"
+default-run = "oxigram"
 description = "OxiGram, an unofficial Telegram desktop client"
 version.workspace = true
 edition.workspace = true
@@ -37,6 +38,8 @@ td-api.workspace = true
 # Direct dependency so build.rs receives DEP_TDJSON_RUNTIME_DIR.
 td-sys.workspace = true
 tg.workspace = true
+tg-ws-proxy-rs = "=2.8.2"
+tokio = { version = "1", features = ["rt", "sync"] }
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

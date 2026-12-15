@@ -148,12 +148,10 @@ impl Chat {
         self.mute_for > 0
     }
 
-    /// Whether this chat permits a local archive of manually deleted messages.
+    /// Secret chats are never eligible for the local deleted-message archive.
     #[must_use]
     pub fn allows_deleted_archive(&self) -> bool {
         !matches!(self.kind, ChatKind::Secret { .. })
-            && !self.has_protected_content
-            && self.message_auto_delete_time == 0
     }
 
     /// Replaces the position in `position.list`; an order of 0 removes it.

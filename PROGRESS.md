@@ -1,5 +1,32 @@
 # Progress
 
+## Archive and managed proxy follow-up (2026-12-15)
+
+- The managed helper starts off the UI thread after the window opens. TDLib
+  waits for the helper and does not fall back to a direct connection when
+  managed startup fails. The error stays visible after reopening from the tray.
+- Stop saving takes effect immediately in memory; the archive reports whether
+  the change reached disk. Chat copy protection and auto-delete settings do not
+  turn off collection or purge existing copies. An unreadable archive is
+  reported without replacing its file. Candidate and retained text each have
+  a 1 MiB per-account budget.
+- Linux: strict Clippy and formatting passed. The features and application suites
+  passed 283 tests; the optional pinned helper and disposable proxy database
+  checks passed separately. A short offline sample used 34.45 MB for Python
+  alone. Signed-in tests, production relay traffic, combined RSS and the other
+  platforms were not checked for this follow-up.
+  See [the measurement procedure](docs/perf.md#native-desktop-baseline).
+- Follow-up: 15 Linux archive and model tests passed, including collection
+  across both chat setting changes, reopening, and explicit Stop saving.
+
+## Rust managed proxy follow-up (2026-12-16)
+
+- A standalone Rust helper replaces Python. Release packaging includes it for
+  Windows, Linux, and macOS, with a launcher smoke check.
+- Linux app, proxy, and process tests passed (34 passed, two ignored). The
+  helper used approximately 10.8 MB RSS in an offline check. Windows and
+  macOS packaging, desktop runtime, and live Telegram traffic remain unverified.
+
 ## Opt-in deleted messages (2026-12-14)
 
 - Previously TDLib → model history removed permanent deletions. The account

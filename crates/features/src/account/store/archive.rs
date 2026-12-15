@@ -15,7 +15,9 @@ pub(crate) enum ArchiveStatus {
         dirty: bool,
     },
     ClearFailed(ChatId),
+    WritePending,
     WriteFailed,
+    ReadFailed,
 }
 
 impl Store {
@@ -51,6 +53,7 @@ impl Store {
                 Ok(archive) => Some(archive),
                 Err(error) => {
                     tracing::warn!(kind = ?error.kind(), "cannot read the deleted message archive");
+                    store.archive_status = ArchiveStatus::ReadFailed;
                     None
                 }
             };
@@ -73,7 +76,16 @@ impl Store {
         watching: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.deleted_archive().is_none() || (watching && !self.archive_allowed(key.chat)) {
+        if self.deleted_archive().is_none()
+            || (watching
+                && (!self.archive_allowed(key.chat)
+                    || matches!(
+                        self.archive_status,
+                        ArchiveStatus::WritePending
+                            | ArchiveStatus::WriteFailed
+                            | ArchiveStatus::Clearing { .. }
+                    )))
+        {
             return;
         }
         let Some(archive) = &mut self.deleted_archive else {
@@ -92,7 +104,12 @@ impl Store {
     }
 
     pub(crate) fn clear_deleted_archive(&mut self, chat: ChatId, cx: &mut Context<Self>) {
-        if matches!(self.archive_status, ArchiveStatus::Clearing { .. }) {
+        if matches!(
+            self.archive_status,
+            ArchiveStatus::Clearing { .. }
+                | ArchiveStatus::WritePending
+                | ArchiveStatus::WriteFailed
+        ) {
             return;
         }
         let Some((clear, write)) = self
@@ -124,23 +141,38 @@ impl Store {
                     store.archive_status,
                     ArchiveStatus::Clearing { dirty: true, .. }
                 );
-                store.archive_status = if success {
+                let final_status = if success {
                     ArchiveStatus::Ready
                 } else {
                     ArchiveStatus::ClearFailed(chat)
+                };
+                store.archive_status = if dirty {
+                    ArchiveStatus::WritePending
+                } else {
+                    final_status
                 };
                 cx.notify();
                 let archive = store.deleted_archive.as_mut()?;
                 if success {
                     archive.finish_clear(clear);
                 }
-                dirty.then(|| archive.write())
+                dirty.then(|| (archive.write(), store.archive_write_generation, final_status))
             });
-            if let Ok(Some(write)) = follow_up
-                && let Err(error) = cx.background_executor().spawn(write).await
-            {
-                tracing::warn!(kind = ?error.kind(), "cannot write the deleted message archive");
-                let _ = this.update(cx, Self::archive_write_failed);
+            if let Ok(Some((write, generation, final_status))) = follow_up {
+                let result = cx.background_executor().spawn(write).await;
+                if let Err(error) = &result {
+                    tracing::warn!(kind = ?error.kind(), "cannot write the deleted message archive");
+                }
+                let _ = this.update(cx, |store, cx| {
+                    if store.archive_write_generation == generation {
+                        store.archive_status = if result.is_ok() {
+                            final_status
+                        } else {
+                            ArchiveStatus::WriteFailed
+                        };
+                        cx.notify();
+                    }
+                });
             }
         }));
     }
@@ -190,39 +222,34 @@ impl Store {
             return;
         };
         let write = archive.write();
+        self.archive_status = ArchiveStatus::WritePending;
+        self.archive_write_generation = self.archive_write_generation.wrapping_add(1);
+        let generation = self.archive_write_generation;
         let previous = self.archive_write.take();
         self.archive_write = Some(cx.spawn(async move |this, cx| {
             if let Some(previous) = previous {
                 previous.await;
             }
-            if let Err(error) = cx.background_executor().spawn(write).await {
+            let result = cx.background_executor().spawn(write).await;
+            if let Err(error) = &result {
                 tracing::warn!(kind = ?error.kind(), "cannot write the deleted message archive");
-                let _ = this.update(cx, Self::archive_write_failed);
             }
+            let _ = this.update(cx, |store, cx| {
+                if generation == store.archive_write_generation {
+                    store.archive_status = if result.is_ok() {
+                        ArchiveStatus::Ready
+                    } else {
+                        ArchiveStatus::WriteFailed
+                    };
+                    cx.notify();
+                }
+            });
         }));
-    }
-    fn archive_write_failed(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.archive_status, ArchiveStatus::Clearing { .. }) {
-            self.archive_status = ArchiveStatus::WriteFailed;
-            cx.notify();
-        }
     }
 }
 
 fn observe(archive: &mut Archive, state: &State, event: &Event) -> bool {
     match event {
-        Event::Chats(ChatChange::ProtectedContent {
-            chat,
-            enabled: true,
-        }) => {
-            archive.forget_candidates(*chat);
-        }
-        Event::Chats(ChatChange::AutoDeleteTime { chat, seconds }) if *seconds != 0 => {
-            archive.forget_candidates(*chat);
-        }
-        Event::Chats(ChatChange::Chat(chat)) if !chat.allows_deleted_archive() => {
-            archive.forget_candidates(chat.id);
-        }
         Event::Messages(MessageChange::New(message))
             if state
                 .chats()
@@ -317,17 +344,75 @@ mod tests {
         observe(&mut archive, &state, &incoming(10));
         assert!(!observe(&mut archive, &state, &delete(10, true)));
         assert!(observe(&mut archive, &state, &delete(10, false)));
-        for restriction in [
+        assert_eq!(archive.entries(chat).count(), 1);
+    }
+
+    #[test]
+    fn chat_settings_do_not_stop_collection_or_remove_retained_messages() {
+        let directory = tempfile::tempdir().unwrap();
+        let owner = UserId(1);
+        let mut archive = Archive::load(directory.path(), owner, &[1; 32]).unwrap();
+        let chat = ChatId(7);
+        let user = UserId(8);
+        let mut state = State::default();
+        state.apply(Event::Chats(ChatChange::Chat(Box::new(Chat::new(
+            chat,
+            ChatKind::Private { user },
+            "fixture",
+        )))));
+        let incoming = |id, can_be_saved, has_auto_delete| {
+            let mut message = Message::new(
+                MessageId(id),
+                chat,
+                Sender::User(user),
+                Content::Text {
+                    text: FormattedText {
+                        text: "fixture".into(),
+                        entities: Vec::new(),
+                    },
+                    preview: None,
+                },
+            );
+            message.can_be_saved = can_be_saved;
+            message.has_auto_delete = has_auto_delete;
+            Event::Messages(MessageChange::New(Box::new(message)))
+        };
+        let deleted = |id| {
+            Event::Messages(MessageChange::Deleted {
+                chat,
+                messages: vec![MessageId(id)],
+                from_cache: false,
+            })
+        };
+
+        archive.set_watching(chat, true);
+        observe(&mut archive, &state, &incoming(10, true, false));
+        assert!(observe(&mut archive, &state, &deleted(10)));
+        observe(&mut archive, &state, &incoming(11, true, false));
+        for change in [
             ChatChange::ProtectedContent {
                 chat,
                 enabled: true,
             },
             ChatChange::AutoDeleteTime { chat, seconds: 60 },
         ] {
-            observe(&mut archive, &state, &incoming(11));
-            observe(&mut archive, &state, &Event::Chats(restriction));
-            assert!(!observe(&mut archive, &state, &delete(11, false)));
+            let event = Event::Chats(change);
+            assert!(!observe(&mut archive, &state, &event));
+            state.apply(event);
+            assert!(archive.watching(chat));
+            assert_eq!(archive.entries(chat).count(), 1);
         }
-        assert_eq!(archive.entries(chat).count(), 1);
+        assert!(observe(&mut archive, &state, &deleted(11)));
+        observe(&mut archive, &state, &incoming(12, false, true));
+        assert!(observe(&mut archive, &state, &deleted(12)));
+        futures::executor::block_on(archive.write()).unwrap();
+        let mut reopened = Archive::load(directory.path(), owner, &[1; 32]).unwrap();
+        assert!(reopened.watching(chat));
+        assert_eq!(reopened.entries(chat).count(), 3);
+
+        assert!(reopened.set_watching(chat, false));
+        observe(&mut reopened, &state, &incoming(13, false, true));
+        assert!(!observe(&mut reopened, &state, &deleted(13)));
+        assert_eq!(reopened.entries(chat).count(), 3);
     }
 }

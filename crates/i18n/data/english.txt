@@ -17213,12 +17213,16 @@ oxigram_deleted_enable
 Save in this chat
 oxigram_deleted_messages
 Deleted messages
+oxigram_deleted_read_failed
+Cannot open the local archive. The file was left untouched. Restore the original archive and profile key from a backup, then restart OxiGram.
 oxigram_deleted_retry
 Retry saving
+oxigram_deleted_saving
+Saving archive settings…
 oxigram_deleted_unavailable
-Saving is unavailable while this chat restricts saving or uses auto-delete.
+The archive is unavailable in secret chats.
 oxigram_deleted_write_failed
-Archive changes may be lost on restart. Check free space and retry.
+Archive changes were not saved. Retry before quitting; the last saved settings may return on restart.
 oxigram_intro_about
 Welcome to OxiGram, an unofficial
 Telegram desktop client.

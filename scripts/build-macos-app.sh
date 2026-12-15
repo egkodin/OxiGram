@@ -25,6 +25,7 @@ app="$root/target/OxiGram.app"
 [[ ! -e "$app" ]] || { echo "$app already exists; move it before rebuilding" >&2; exit 1; }
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/oxigram "$app/Contents/MacOS/oxigram-bin"
+cp target/release/oxigram-proxy "$app/Contents/MacOS/oxigram-proxy"
 # The icon is the owner's local file (git-ignored), used when present.
 icon="$root/resources/OxiGram.icns"
 [[ ! -f "$icon" ]] || cp "$icon" "$app/Contents/Resources/OxiGram.icns"
@@ -65,5 +66,6 @@ LAUNCHER
 chmod +x "$launcher"
 codesign --force --sign - "$app/Contents/MacOS/libtdjson.$(cat tdlib/VERSION).dylib"
 codesign --force --sign - "$app/Contents/MacOS/oxigram-bin"
+codesign --force --sign - "$app/Contents/MacOS/oxigram-proxy"
 codesign --force --sign - "$app"
 echo "$app"

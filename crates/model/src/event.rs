@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn archive_availability_follows_chat_restriction_updates() {
+    fn archive_eligibility_does_not_follow_chat_policy_updates() {
         use crate::chat::{Chat, ChatKind};
         use crate::{ChatId, State};
 
@@ -254,26 +254,14 @@ mod tests {
                 .is_some_and(Chat::allows_deleted_archive)
         };
         assert!(allowed(&state));
-        for (update, expected) in [
-            (
-                r#"{"@type":"updateChatHasProtectedContent","chat_id":7,"has_protected_content":true}"#,
-                false,
-            ),
-            (
-                r#"{"@type":"updateChatMessageAutoDeleteTime","chat_id":7,"message_auto_delete_time":86400}"#,
-                false,
-            ),
-            (
-                r#"{"@type":"updateChatHasProtectedContent","chat_id":7,"has_protected_content":false}"#,
-                false,
-            ),
-            (
-                r#"{"@type":"updateChatMessageAutoDeleteTime","chat_id":7,"message_auto_delete_time":0}"#,
-                true,
-            ),
+        for update in [
+            r#"{"@type":"updateChatHasProtectedContent","chat_id":7,"has_protected_content":true}"#,
+            r#"{"@type":"updateChatMessageAutoDeleteTime","chat_id":7,"message_auto_delete_time":86400}"#,
+            r#"{"@type":"updateChatHasProtectedContent","chat_id":7,"has_protected_content":false}"#,
+            r#"{"@type":"updateChatMessageAutoDeleteTime","chat_id":7,"message_auto_delete_time":0}"#,
         ] {
-            state.apply(event(update).expect("restriction update reaches the model"));
-            assert_eq!(allowed(&state), expected);
+            state.apply(event(update).expect("chat setting update reaches the model"));
+            assert!(allowed(&state));
         }
         assert!(
             !Chat::new(chat, ChatKind::Secret { user: UserId(8) }, "fixture")
