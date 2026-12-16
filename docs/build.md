@@ -265,25 +265,31 @@ Update `docs/parity.md` when a feature's status changes, then run
 ## Local deleted messages
 
 Open a chat’s top-right menu and choose **Deleted messages → Save in this chat**.
-This is off by default. It covers the whole chat, including topics. The list
-shows the latest observed text, sender and original time after TDLib reports
-a permanent deletion. It cannot retrieve messages the client never saw or
-tell who deleted them. Anyone with access to the unlocked profile can read
-the list. Respect other participants’ expectations and review the
+This is off by default and works in every chat, including secret chats. It
+covers the whole chat, including topics. The list shows the sender, original
+time and a summary of the latest observed content after TDLib reports a
+permanent deletion: text, media captions, file names, contacts, locations,
+polls, checklists, calls and service messages. Media files themselves are not
+stored. It cannot retrieve messages the client never saw or tell who deleted
+them. Anyone with access to the unlocked profile can read the list. Respect
+other participants’ expectations and review the
 [Telegram API terms](https://core.telegram.org/api/terms) before distribution.
 
-The client keeps up to 512 eligible incoming texts in memory across watched
-chats per account, capped at 1 MiB of text. Restarting drops these candidates.
-Messages loaded again can qualify. Secret chats, individually self-destructing
-messages, outgoing messages, media, cache evictions and text over 16 KiB
-are excluded.
-The newest 256 deleted copies per account have a separate 1 MiB text limit.
-Saved copies and chat choices are encrypted locally with XChaCha20-Poly1305.
-The key derives from the profile credential and account ID.
+The client keeps up to 512 eligible incoming messages in memory across watched
+chats per account, capped at 1 MiB of stored text and metadata. Restarting
+drops these candidates. Messages loaded again can qualify. One-time and
+self-destructing content is saved while its content is available; an expired
+placeholder never replaces a copy that was already observed. Outgoing and
+scheduled messages, cache evictions and entries whose stored text and metadata
+exceed 16 KiB are skipped.
+The newest 256 deleted copies per account have a separate 1 MiB stored-data
+limit. Saved copies and chat choices are encrypted locally with
+XChaCha20-Poly1305. The key derives from the profile credential and account ID.
 The account directory contains `deleted-messages-<user-id>.bin`. The filename
 reveals the numeric ID. Regular and managed proxy profiles have separate files.
 The client leaves an unreadable archive untouched. Restore the matching profile
-credential and file to reopen it. Old plaintext files are never imported.
+credential and file to reopen it. Existing archives with plain-text copies keep
+loading. Old plaintext files are never imported.
 
 A chat’s copy protection or auto-delete settings do not switch off the local
 archive or remove previously retained copies. The archive still depends on

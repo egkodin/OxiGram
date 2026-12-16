@@ -348,6 +348,38 @@ mod tests {
     }
 
     #[test]
+    fn secret_chat_deletions_reach_the_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = Archive::load(dir.path(), UserId(1), &[1; 32]).unwrap();
+        let chat = ChatId(7);
+        let user = UserId(8);
+        let mut state = State::default();
+        state.apply(Event::Chats(ChatChange::Chat(Box::new(Chat::new(
+            chat,
+            ChatKind::Secret { user },
+            "fixture",
+        )))));
+        archive.set_watching(chat, true);
+        let incoming = Event::Messages(MessageChange::New(Box::new(Message::new(
+            MessageId(10),
+            chat,
+            Sender::User(user),
+            Content::Text {
+                text: FormattedText::plain("fixture"),
+                preview: None,
+            },
+        ))));
+        let deleted = Event::Messages(MessageChange::Deleted {
+            chat,
+            messages: vec![MessageId(10)],
+            from_cache: false,
+        });
+        observe(&mut archive, &state, &incoming);
+        assert!(observe(&mut archive, &state, &deleted));
+        assert_eq!(archive.entries(chat).count(), 1);
+    }
+
+    #[test]
     fn chat_settings_do_not_stop_collection_or_remove_retained_messages() {
         let directory = tempfile::tempdir().unwrap();
         let owner = UserId(1);

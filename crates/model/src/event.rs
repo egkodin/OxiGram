@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn archive_eligibility_does_not_follow_chat_policy_updates() {
+    fn archive_eligibility_covers_secret_chats_and_ignores_policy_updates() {
         use crate::chat::{Chat, ChatKind};
         use crate::{ChatId, State};
 
@@ -264,7 +264,7 @@ mod tests {
             assert!(allowed(&state));
         }
         assert!(
-            !Chat::new(chat, ChatKind::Secret { user: UserId(8) }, "fixture")
+            Chat::new(chat, ChatKind::Secret { user: UserId(8) }, "fixture")
                 .allows_deleted_archive()
         );
     }

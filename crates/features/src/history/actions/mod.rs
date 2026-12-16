@@ -533,17 +533,9 @@ impl HistoryView {
         };
         let is_self = chat.user().is_some() && chat.user() == state.me;
         let is_muted = state.chats().is_muted(&chat);
-        let show_archive = self
-            .store
-            .read(cx)
-            .deleted_archive()
-            .is_some_and(|archive| {
-                chat.allows_deleted_archive()
-                    || archive.watching(chat.id)
-                    || archive.entries(chat.id).next().is_some()
-            })
-            || (chat.allows_deleted_archive()
-                && self.store.read(cx).archive_status() == crate::store::ArchiveStatus::ReadFailed);
+        let store = self.store.read(cx);
+        let show_archive = store.deleted_archive().is_some()
+            || store.archive_status() == crate::store::ArchiveStatus::ReadFailed;
         let key = self.key();
         let store = self.store.clone();
         let layers = self.layers.clone();

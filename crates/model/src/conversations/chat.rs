@@ -148,10 +148,11 @@ impl Chat {
         self.mute_for > 0
     }
 
-    /// Secret chats are never eligible for the local deleted-message archive.
+    /// Every chat, including secret chats, can use the local deleted-message
+    /// archive.
     #[must_use]
     pub fn allows_deleted_archive(&self) -> bool {
-        !matches!(self.kind, ChatKind::Secret { .. })
+        true
     }
 
     /// Replaces the position in `position.list`; an order of 0 removes it.

@@ -1,5 +1,20 @@
 # Progress
 
+## Deleted messages for every content type (2026-12-16)
+
+- Local deleted-message copies now cover every `Content` type with bounded
+  encrypted snapshots: text, media captions and names, contacts, locations,
+  polls, checklists, calls, service messages and an unsupported marker. Media
+  files are not stored. Secret chats can enable the archive, and incoming
+  one-time/self-destructing messages are retained; expired placeholders never
+  replace an already observed copy. Outgoing, scheduled and cache-eviction
+  exclusions remain, and legacy plain-text archives still load.
+- Verified on macOS: formatting, strict Clippy for `features`, `model` and
+  `i18n`, `features` tests (262 passed, 1 ignored), `model` tests (81 passed)
+  and `i18n` tests (6 passed). The workspace check reached `gpui_apple` and
+  stopped because the local Metal toolchain is absent; live UI and
+  static-FFmpeg linking were not checked.
+
 ## Built-in proxy switch (2026-12-16)
 
 - Proxy settings choose the profile for the next launch. Explicit launch

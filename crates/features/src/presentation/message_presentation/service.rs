@@ -39,7 +39,7 @@ pub(crate) fn sender_name(strings: &Strings, chats: ChatDirectory<'_>, sender: S
 }
 
 /// "A, B and C" (`lng_action_add_users_and_one`, `_and_last`).
-fn names(strings: &Strings, names: &[String]) -> String {
+pub(crate) fn names(strings: &Strings, names: &[String]) -> String {
     let Some((first, rest)) = names.split_first() else {
         return String::new();
     };
@@ -77,7 +77,7 @@ pub(crate) fn ttl(strings: &Strings, seconds: i32) -> String {
 }
 
 /// A video chat's length in its largest whole unit.
-fn call_length(strings: &Strings, seconds: i32) -> String {
+pub(crate) fn call_length(strings: &Strings, seconds: i32) -> String {
     if seconds >= DAY {
         plural_count(strings, key::lng_days, seconds / DAY)
     } else if seconds >= HOUR {
