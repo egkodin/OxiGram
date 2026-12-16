@@ -19,7 +19,7 @@ if [[ "$arch" == aarch64 ]]; then arch=arm64; fi
 
 smoke_test() {
     env -u OXIGRAM_API_ID -u OXIGRAM_API_HASH -u DYLD_LIBRARY_PATH -u LD_LIBRARY_PATH \
-        "$1" --check-release-configuration "$version"
+        "$@"
 }
 
 write_update_marker() {
@@ -38,6 +38,7 @@ case "$(uname -s)" in
         app="$work/OxiGram.app"
         mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
         cp "$build_dir/oxigram" "$app/Contents/MacOS/OxiGram"
+        cp "$build_dir/oxigram-proxy" "$app/Contents/MacOS/oxigram-proxy"
         cp resources/OxiGram.icns "$app/Contents/Resources/OxiGram.icns"
         mv "$stage/LICENSE" "$stage/NOTICE.md" "$app/Contents/Resources/"
         dylib="libtdjson.$tdlib_version.dylib"
@@ -60,6 +61,7 @@ PLIST
         write_update_marker "$app" Contents/Resources/OxiGram.package
         plutil -lint "$app/Contents/Info.plist"
         codesign --force --sign - "$app/Contents/MacOS/$dylib"
+        codesign --force --sign - "$app/Contents/MacOS/oxigram-proxy"
         codesign --force --sign - "$app"
         codesign --verify --deep --strict "$app"
         payload_root=OxiGram.app
@@ -67,14 +69,14 @@ PLIST
         launcher=oxigram-launcher
         ;;
     Linux)
-        cp "$build_dir/oxigram" "$build_dir/libtdjson.so.$tdlib_version" "$stage/"
+        cp "$build_dir/oxigram" "$build_dir/oxigram-proxy" "$build_dir/libtdjson.so.$tdlib_version" "$stage/"
         write_update_marker "$stage" OxiGram.package
         payload_root=OxiGram
         name="OxiGram-$version-linux-$arch"
         launcher=oxigram-launcher
         ;;
     MINGW*|MSYS*|CYGWIN*)
-        cp "$build_dir/oxigram.exe" "$build_dir/"*.dll "$stage/"
+        cp "$build_dir/oxigram.exe" "$build_dir/oxigram-proxy.exe" "$build_dir/"*.dll "$stage/"
         triplet="${VCPKG_ROOT:?VCPKG_ROOT must point to vcpkg}/installed/x64-windows"
         cp "$triplet/bin/"*.dll "$stage/"
         mkdir -p "$stage/licenses"
@@ -120,7 +122,8 @@ mkdir "$work/smoke"
     else
         export TMPDIR="$PWD"
     fi
-    smoke_test "$candidate"
+    smoke_test "$candidate" --check-release-configuration "$version"
+    smoke_test "$candidate" --check-tg-ws-proxy
     if [[ -n "$(find . -mindepth 1 -print -quit)" ]]; then
         echo "OxiGram left temporary files after the release check" >&2
         exit 1

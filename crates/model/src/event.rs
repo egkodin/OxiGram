@@ -211,4 +211,61 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn deletion_updates_distinguish_permanent_removals_from_cache_changes() {
+        assert_eq!(
+            event(
+                r#"{"@type":"updateDeleteMessages","chat_id":7,"message_ids":[3],"is_permanent":false,"from_cache":true}"#
+            ),
+            None
+        );
+        for from_cache in [false, true] {
+            let update = format!(
+                r#"{{"@type":"updateDeleteMessages","chat_id":7,"message_ids":[3],"is_permanent":true,"from_cache":{from_cache}}}"#
+            );
+            assert_eq!(
+                event(&update),
+                Some(Event::Messages(history::Change::Deleted {
+                    chat: crate::ChatId(7),
+                    messages: vec![crate::MessageId(3)],
+                    from_cache,
+                }))
+            );
+        }
+    }
+
+    #[test]
+    fn archive_eligibility_does_not_follow_chat_policy_updates() {
+        use crate::chat::{Chat, ChatKind};
+        use crate::{ChatId, State};
+
+        let chat = ChatId(7);
+        let mut state = State::default();
+        state.apply(Event::Chats(Change::Chat(Box::new(Chat::new(
+            chat,
+            ChatKind::Private { user: UserId(8) },
+            "fixture",
+        )))));
+        let allowed = |state: &State| {
+            state
+                .chats()
+                .chat(chat)
+                .is_some_and(Chat::allows_deleted_archive)
+        };
+        assert!(allowed(&state));
+        for update in [
+            r#"{"@type":"updateChatHasProtectedContent","chat_id":7,"has_protected_content":true}"#,
+            r#"{"@type":"updateChatMessageAutoDeleteTime","chat_id":7,"message_auto_delete_time":86400}"#,
+            r#"{"@type":"updateChatHasProtectedContent","chat_id":7,"has_protected_content":false}"#,
+            r#"{"@type":"updateChatMessageAutoDeleteTime","chat_id":7,"message_auto_delete_time":0}"#,
+        ] {
+            state.apply(event(update).expect("chat setting update reaches the model"));
+            assert!(allowed(&state));
+        }
+        assert!(
+            !Chat::new(chat, ChatKind::Secret { user: UserId(8) }, "fixture")
+                .allows_deleted_archive()
+        );
+    }
 }

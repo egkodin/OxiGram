@@ -52,6 +52,7 @@ pub enum Change {
     /// Messages deleted for good; TDLib also reports ones it only dropped
     /// from its cache, which stay.
     Deleted {
+        from_cache: bool,
         chat: ChatId,
         messages: Vec<MessageId>,
     },
@@ -389,7 +390,7 @@ impl History {
             Change::Edited {
                 message, edit_date, ..
             } => self.update(message, |message| message.edit_date = edit_date),
-            Change::Deleted { messages, chat } => {
+            Change::Deleted { messages, chat, .. } => {
                 self.forget(chat, &messages, true);
                 self.scheduled.remove_all(&messages);
                 self.pinned.retain(|id| !messages.contains(id));
@@ -500,6 +501,7 @@ impl Change {
                 edit_date: update.edit_date,
             },
             Update::DeleteMessages(update) if update.is_permanent => Self::Deleted {
+                from_cache: update.from_cache,
                 chat: ChatId(update.chat_id),
                 messages: update.message_ids.into_iter().map(MessageId).collect(),
             },
@@ -828,6 +830,7 @@ mod tests {
         });
         assert_eq!(history.message(MessageId(3)).map(|m| m.edit_date), Some(7));
         history.apply(Change::Deleted {
+            from_cache: false,
             chat: ChatId(1),
             messages: vec![MessageId(1), MessageId(99)],
         });
@@ -852,6 +855,7 @@ mod tests {
         history.apply(pin(25, true));
         history.apply(pin(10, false));
         history.apply(Change::Deleted {
+            from_cache: false,
             chat: ChatId(1),
             messages: vec![MessageId(30)],
         });

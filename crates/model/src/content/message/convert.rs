@@ -54,6 +54,7 @@ impl From<td_api::types::Message> for Message {
             self_destruct: message
                 .self_destruct_type
                 .map(|kind| SelfDestruct::from(*kind)),
+            has_auto_delete: message.auto_delete_in != 0.0,
         }
     }
 }

@@ -45,7 +45,7 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
                 Ok(Some(update)) if offered.as_ref() != Some(&update.version) => {
                     offered = Some(update.version.clone());
                     let approved = loop {
-                        let Some(window) = wait_for_window(cx, &background).await else {
+                        let Some(window) = desktop::wait_for_window(cx, &background).await else {
                             return;
                         };
                         if let Some(approved) = offer(window, cx, &update).await {
@@ -68,23 +68,6 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
         }
     })
     .detach();
-}
-
-async fn wait_for_window(
-    cx: &AsyncApp,
-    background: &gpui::BackgroundExecutor,
-) -> Option<AnyWindowHandle> {
-    loop {
-        if cx.update(|cx| shutdown::is_quitting(cx)) {
-            return None;
-        }
-        if let Some(window) = cx.update(desktop::visible_window) {
-            return Some(window);
-        }
-        // A window can be recreated hours later; keep the pending prompt, not
-        // the handle of the window that received the initial offer.
-        background.timer(HIDDEN_RETRY).await;
-    }
 }
 
 async fn install_with_retry(
@@ -115,7 +98,7 @@ async fn install_with_retry(
             Ok(()) => return,
             Err(error) => tracing::warn!(%error, "installing the update failed"),
         }
-        let Some(window) = wait_for_window(cx, background).await else {
+        let Some(window) = desktop::wait_for_window(cx, background).await else {
             return;
         };
         match show_failure(window, cx).await {

@@ -94,6 +94,14 @@ pub enum Change {
         chat: ChatId,
         has: bool,
     },
+    ProtectedContent {
+        chat: ChatId,
+        enabled: bool,
+    },
+    AutoDeleteTime {
+        chat: ChatId,
+        seconds: i32,
+    },
     ActionBar {
         chat: ChatId,
         bar: Option<ActionBar>,
@@ -516,6 +524,12 @@ impl Chats {
             Change::HasScheduled { chat, has } => {
                 self.update(chat, |chat| chat.has_scheduled_messages = has);
             }
+            Change::ProtectedContent { chat, enabled } => {
+                self.update(chat, |chat| chat.has_protected_content = enabled);
+            }
+            Change::AutoDeleteTime { chat, seconds } => {
+                self.update(chat, |chat| chat.message_auto_delete_time = seconds);
+            }
             Change::ActionBar { chat, bar } => self.update(chat, |chat| chat.action_bar = bar),
             Change::Mute {
                 chat,
@@ -750,6 +764,14 @@ impl Change {
             Update::ChatHasScheduledMessages(update) => Self::HasScheduled {
                 chat: ChatId(update.chat_id),
                 has: update.has_scheduled_messages,
+            },
+            Update::ChatHasProtectedContent(update) => Self::ProtectedContent {
+                chat: ChatId(update.chat_id),
+                enabled: update.has_protected_content,
+            },
+            Update::ChatMessageAutoDeleteTime(update) => Self::AutoDeleteTime {
+                chat: ChatId(update.chat_id),
+                seconds: update.message_auto_delete_time,
             },
             Update::ChatNotificationSettings(update) => Self::Mute {
                 chat: ChatId(update.chat_id),

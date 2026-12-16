@@ -1,6 +1,7 @@
 //! Message actions, selection, and reactions.
 
 mod delete;
+mod deleted_messages;
 pub(super) use delete::bind_keys as bind_delete_keys;
 pub(super) mod link_menus;
 mod polls;
@@ -26,9 +27,10 @@ use model::message_actions::Abilities;
 use model::reaction::ReactionKind;
 use style::info::TOP_BAR_MENU_POSITION;
 use style::menu_icons::{
-    MENU_ICON_COPY, MENU_ICON_DELETE_ATTENTION, MENU_ICON_DOWNLOAD, MENU_ICON_EDIT,
-    MENU_ICON_FORWARD, MENU_ICON_LINK, MENU_ICON_REMOVE, MENU_ICON_REPLY, MENU_ICON_RESCHEDULE,
-    MENU_ICON_RETRACT_VOTE, MENU_ICON_SELECT, MENU_ICON_SEND, MENU_ICON_SHOW_IN_FOLDER,
+    MENU_ICON_ARCHIVE_OPEN, MENU_ICON_COPY, MENU_ICON_DELETE_ATTENTION, MENU_ICON_DOWNLOAD,
+    MENU_ICON_EDIT, MENU_ICON_FORWARD, MENU_ICON_LINK, MENU_ICON_REMOVE, MENU_ICON_REPLY,
+    MENU_ICON_RESCHEDULE, MENU_ICON_RETRACT_VOTE, MENU_ICON_SELECT, MENU_ICON_SEND,
+    MENU_ICON_SHOW_IN_FOLDER,
 };
 use style::widgets::{DEFAULT_TOAST, POPUP_MENU_WITH_ICONS};
 use ui::anim::{Easing, Simple};
@@ -531,6 +533,20 @@ impl HistoryView {
         };
         let is_self = chat.user().is_some() && chat.user() == state.me;
         let is_muted = state.chats().is_muted(&chat);
+        let show_archive = self
+            .store
+            .read(cx)
+            .deleted_archive()
+            .is_some_and(|archive| {
+                chat.allows_deleted_archive()
+                    || archive.watching(chat.id)
+                    || archive.entries(chat.id).next().is_some()
+            })
+            || (chat.allows_deleted_archive()
+                && self.store.read(cx).archive_status() == crate::store::ArchiveStatus::ReadFailed);
+        let key = self.key();
+        let store = self.store.clone();
+        let layers = self.layers.clone();
         let peer = PeerMenu {
             chat: &chat,
             session: self.store.read(cx).session().clone(),
@@ -540,6 +556,14 @@ impl HistoryView {
             let mut menu = PopupMenu::new(&POPUP_MENU_WITH_ICONS, cx);
             if !is_self {
                 peer.add_mute(&mut menu, is_muted, cx);
+            }
+            if show_archive {
+                menu.action(
+                    tr(cx, key::oxigram_deleted_messages),
+                    MENU_ICON_ARCHIVE_OPEN,
+                    MenuTone::Normal,
+                    move |window, cx| deleted_messages::show(&store, &layers, key, window, cx),
+                );
             }
             peer.add_clear_history(&mut menu, cx);
             peer.add_removal(&mut menu, cx);

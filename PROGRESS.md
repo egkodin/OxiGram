@@ -1,5 +1,78 @@
 # Progress
 
+## Archive and managed proxy follow-up (2026-12-15)
+
+- The managed helper starts off the UI thread after the window opens. TDLib
+  waits for the helper and does not fall back to a direct connection when
+  managed startup fails. The error stays visible after reopening from the tray.
+- Stop saving takes effect immediately in memory; the archive reports whether
+  the change reached disk. Chat copy protection and auto-delete settings do not
+  turn off collection or purge existing copies. An unreadable archive is
+  reported without replacing its file. Candidate and retained text each have
+  a 1 MiB per-account budget.
+- Linux: strict Clippy and formatting passed. The features and application suites
+  passed 283 tests; the optional pinned helper and disposable proxy database
+  checks passed separately. A short offline sample used 34.45 MB for Python
+  alone. Signed-in tests, production relay traffic, combined RSS and the other
+  platforms were not checked for this follow-up.
+  See [the measurement procedure](docs/perf.md#native-desktop-baseline).
+- Follow-up: 15 Linux archive and model tests passed, including collection
+  across both chat setting changes, reopening, and explicit Stop saving.
+
+## Rust managed proxy follow-up (2026-12-16)
+
+- A standalone Rust helper replaces Python. Release packaging includes it for
+  Windows, Linux, and macOS, with a launcher smoke check.
+- Linux app, proxy, and process tests passed (34 passed, two ignored). The
+  helper used approximately 10.8 MB RSS in an offline check. Windows and
+  macOS packaging, desktop runtime, and live Telegram traffic remain unverified.
+
+## Opt-in deleted messages (2026-12-14)
+
+- Previously TDLib → model history removed permanent deletions. The account
+  store now also sends eligible typed events to a bounded local archive
+  before applying the same history updates. The chat menu reads that
+  account’s archive through Store. See [usage and limits](docs/build.md#local-deleted-messages).
+- The app derives a separate key per account with HKDF-SHA256 from the
+  existing profile credential. The features crate encrypts saved text and
+  preferences with XChaCha20-Poly1305 off the UI thread. The account pump
+  waits for pending writes before replacing its session.
+- The model retains the cache flag, chat protection and message timers.
+  No new TDLib requests or additional services are required.
+- The combined arm64 macOS build reported OxiGram 0.1.9 and TDLib 1.8.69.
+  Formatting, strict workspace Clippy, 506 tests and both additional offline
+  database tests passed. Seven optional tests were skipped (the external
+  Flowseal process and six performance probes). No signed-in UI or live
+  Telegram session was exercised. The temporary target peaked above 5 GB
+  during final linking. The QTKit and block warnings below remain.
+- deslop-please reported zero findings for the default configuration and
+  macOS, Linux and Windows. Linux and Windows received static analysis only.
+  cargo deny passed. cargo audit passed with ten warnings for chrono, paste,
+  rustybuzz, ttf-parser, zbus_names, zvariant and zvariant_derive.
+
+## Optional managed tg-ws-proxy (2026-12-14)
+
+- Set `OXIGRAM_TG_WS_PROXY_PYTHON` to opt in to a separate profile with
+  one loopback Flowseal 1.12.0 process per run. See the [setup and
+  offline check](docs/build.md#optional-local-tg-ws-proxy).
+- Previously, app → encrypted database → TDLib restored the saved route.
+  In managed mode, app → local helper supplies an endpoint. Each account
+  queues the network pause and proxy selection before the database opens.
+  The session resumes networking after TDLib accepts the proxy and removes
+  stale managed entries. The existing vault, passcode and signed update
+  paths remain in place. Desktop owns waiting for the active window for
+  both update and proxy prompts.
+- macOS arm64 with the pinned TDLib and static FFmpeg passed formatting,
+  strict workspace Clippy, 495 workspace tests and three additional app
+  tests. These cover encrypted database reopen, proxy rotation with a
+  manual entry, helper shutdown and a window reopened from the tray.
+  Six optional performance probes were skipped. The built 0.1.9 binary
+  passed `--version` and `--check-tg-ws-proxy`. The linker ignored the
+  unavailable arm64 QTKit stub. Rust still flags block 0.1.6.
+- deslop-please reported zero findings for macOS, Linux and Windows.
+  Linux and Windows received static analysis only. Live Telegram traffic,
+  a real account and native keychain prompts were not tested.
+
 ## Local security and performance follow-up (2026-12-13)
 
 - Permanent deletes invalidate replies in open chats and block late pages,

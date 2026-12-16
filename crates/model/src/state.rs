@@ -81,6 +81,12 @@ impl State {
         self.chats.directory()
     }
 
+    /// Account-bound data is available only after authorization for this user.
+    #[must_use]
+    pub fn is_signed_in_as(&self, user: UserId) -> bool {
+        self.auth.is_signed_in() && self.me == Some(user)
+    }
+
     /// The signed-in user once both their ID and profile have arrived.
     pub fn current_user(&self) -> Option<&crate::user::User> {
         self.me.and_then(|id| self.chats().user(id))
@@ -176,6 +182,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn account_data_requires_a_matching_authorized_user() {
+        let mut state = State::default();
+        let owner = UserId(7);
+        state.apply(Event::Me(owner));
+        assert!(!state.is_signed_in_as(owner));
+        state.apply(Event::Auth(auth::State::Ready));
+        assert!(state.is_signed_in_as(owner));
+        assert!(!state.is_signed_in_as(UserId(8)));
+        state.apply(Event::Auth(auth::State::LoggingOut));
+        assert!(!state.is_signed_in_as(owner));
+    }
+
+    #[test]
     fn deleted_replies_cannot_return_from_another_chat_or_late_page() {
         use crate::{
             MessageId,
@@ -192,6 +211,7 @@ mod tests {
         }
         state.add_history_page(chat.into(), Page::Newest, vec![msg.clone()]);
         state.apply(Event::Messages(Change::Deleted {
+            from_cache: false,
             chat,
             messages: vec![id],
         }));

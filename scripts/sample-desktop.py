@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sample a single OxiGram GUI process without inspecting its data."""
+"""Sample OxiGram and optional helper processes without inspecting their data."""
 import argparse
 import os
 from pathlib import Path
@@ -34,27 +34,40 @@ def sample(pid):
     return time.monotonic(), int(rss_kib), cpu_seconds(cpu), None
 
 
+def sample_group(pids):
+    readings = [sample(pid) for pid in pids]
+    return (time.monotonic(), sum(row[1] for row in readings),
+            tuple(row[2] for row in readings), tuple(row[3] for row in readings))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pid", type=int, help="PID of the GUI process, not its launcher")
+    parser.add_argument("--include-pid", type=int, action="append", default=[],
+                        help="also sample a helper PID (repeatable)")
     parser.add_argument("--seconds", type=int, default=50)
     args = parser.parse_args()
-    if args.pid <= 0 or args.seconds <= 0:
-        parser.error("PID and sample duration must be positive")
+    pids = [args.pid, *args.include_pid]
+    if min(pids) <= 0 or args.seconds <= 0:
+        parser.error("PIDs and sample duration must be positive")
+    if len(set(pids)) != len(pids):
+        parser.error("each process must be listed only once")
     try:
-        first = sample(args.pid)
+        first = sample_group(pids)
         points = [first]
         for offset in range(1, args.seconds + 1):
             time.sleep(max(0, first[0] + offset - time.monotonic()))
-            points.append(sample(args.pid))
+            points.append(sample_group(pids))
         last = points[-1]
-        if any(point[3] != first[3] for point in points) or last[2] < first[2]:
+        if any(point[3] != first[3] for point in points) or any(
+            current < initial for current, initial in zip(last[2], first[2], strict=True)
+        ):
             raise ValueError("the process changed or reset its CPU time")
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         parser.exit(1, f"No complete measurement: {error}\n")
     rss = [point[1] * 1024 / 1_000_000 for point in points]
     elapsed = last[0] - first[0]
-    cpu = 100 * (last[2] - first[2]) / elapsed
+    cpu = 100 * (sum(last[2]) - sum(first[2])) / elapsed
     print(f"{elapsed:.1f} s | median RSS {statistics.median(rss):.2f} MB | "
           f"peak RSS {max(rss):.2f} MB | CPU {cpu:.2f}% of one core")
 

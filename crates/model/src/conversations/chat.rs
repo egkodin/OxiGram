@@ -36,6 +36,10 @@ pub struct Chat {
     pub is_blocked: bool,
     /// Whether it has scheduled messages, which its field offers to show.
     pub has_scheduled_messages: bool,
+    /// True when Telegram restricts saving chat content.
+    pub has_protected_content: bool,
+    /// The chat's auto-delete timer in seconds, or zero when disabled.
+    pub message_auto_delete_time: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +123,8 @@ impl Chat {
             permissions: Permissions::default(),
             is_blocked: false,
             has_scheduled_messages: false,
+            has_protected_content: false,
+            message_auto_delete_time: 0,
         }
     }
 
@@ -140,6 +146,12 @@ impl Chat {
     #[must_use]
     pub fn is_muted(&self) -> bool {
         self.mute_for > 0
+    }
+
+    /// Secret chats are never eligible for the local deleted-message archive.
+    #[must_use]
+    pub fn allows_deleted_archive(&self) -> bool {
+        !matches!(self.kind, ChatKind::Secret { .. })
     }
 
     /// Replaces the position in `position.list`; an order of 0 removes it.
@@ -175,6 +187,8 @@ impl From<td_api::types::Chat> for Chat {
             permissions: Permissions::from(*chat.permissions),
             is_blocked: chat.block_list.is_some(),
             has_scheduled_messages: chat.has_scheduled_messages,
+            has_protected_content: chat.has_protected_content,
+            message_auto_delete_time: chat.message_auto_delete_time,
         }
     }
 }

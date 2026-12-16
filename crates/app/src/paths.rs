@@ -30,7 +30,7 @@ pub(crate) fn create_private(dir: &Path) -> std::io::Result<()> {
 
 /// The per-user data directory: Application Support on macOS, `%APPDATA%`
 /// on Windows, `$XDG_DATA_HOME` elsewhere.
-pub(crate) fn data_dir(environment: Environment) -> anyhow::Result<PathBuf> {
+pub(crate) fn data_dir(environment: Environment, managed_proxy: bool) -> anyhow::Result<PathBuf> {
     let base = match env::var_os(DATA_DIR_VAR).filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => {
@@ -39,10 +39,20 @@ pub(crate) fn data_dir(environment: Environment) -> anyhow::Result<PathBuf> {
             platform.join(APP_DIR)
         }
     };
-    Ok(match environment {
+    Ok(profile_dir(base, environment, managed_proxy))
+}
+
+fn profile_dir(base: PathBuf, environment: Environment, managed_proxy: bool) -> PathBuf {
+    // TDLib persists the active proxy, so keep this mode's account DB separate.
+    let base = if managed_proxy {
+        base.join("tg-ws-proxy")
+    } else {
+        base
+    };
+    match environment {
         Environment::Production => base,
         Environment::Test => base.join(TEST_DIR),
-    })
+    }
 }
 
 /// Moves a legacy profile once, when the current profile does not exist.
@@ -118,6 +128,20 @@ fn ietf_tag(locale: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_proxy_has_its_own_production_and_test_databases() {
+        let root = PathBuf::from("profile");
+        for (env, suffix) in [(Environment::Production, ""), (Environment::Test, TEST_DIR)] {
+            let direct = profile_dir(root.clone(), env, false);
+            let managed = profile_dir(root.clone(), env, true);
+            assert_eq!(direct, root.join(suffix));
+            assert_eq!(managed, root.join("tg-ws-proxy").join(suffix));
+            for slot in [0, 1] {
+                assert_ne!(account_dir(&managed, slot), account_dir(&direct, slot));
+            }
+        }
+    }
 
     #[test]
     fn the_first_account_keeps_the_data_directory() {

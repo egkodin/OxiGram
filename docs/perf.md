@@ -21,6 +21,20 @@ record physical footprint separately from RSS if using Instruments. Use the
 same account, display setup, and workload for before/after comparisons.
 A GUI-only or synthetic measurement does not establish a signed-in memory cap.
 
+With the managed proxy enabled, add the native helper to the same sample:
+`python3 scripts/sample-desktop.py <gui-pid> --include-pid <proxy-pid>`.
+On Windows sample both PIDs in the same interval and sum their working sets
+and CPU time deltas. Record the combined measurement as well as a run without
+the proxy. Summed RSS can count shared pages more than once.
+
+For comparison, in an earlier five-second offline Linux x86_64 smoke run
+using Python 3.12 and the pinned Flowseal 1.12.0 helper in check mode, the helper alone had 34.45 MB
+median and peak RSS and used 0.20% of one core. This excludes the OxiGram GUI
+and TDLib and does not measure live relay traffic or the 100 MB target.
+The separate Rust helper in the offline check stayed at about 10.8 MB RSS
+for five seconds on Linux x86_64. This is a helper-only debug build sample,
+not a live traffic or desktop application benchmark.
+
 ## Offline follow-up (2026-12-13)
 
 Apple M4, macOS 27.2 arm64, Rust 1.99.1, OxiGram 0.1.8 working tree.

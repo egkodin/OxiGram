@@ -1,6 +1,10 @@
 //! The UI's copy of the model: TDLib events are applied here, and screens
 //! send their actions through it.
 
+mod archive;
+pub(crate) mod deleted_archive;
+pub(crate) use archive::ArchiveStatus;
+use deleted_archive::Archive;
 use std::collections::HashMap;
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -28,6 +32,11 @@ const EMOJI_PRIORITY: i32 = 16;
 /// The model state and the session that changes it.
 #[derive(Debug)]
 pub struct Store {
+    deleted_archive: Option<Archive>,
+    archive_switching: bool,
+    archive_write: Option<Task<()>>,
+    archive_write_generation: u64,
+    archive_status: ArchiveStatus,
     state: State,
     session: Session,
     environment: Environment,
@@ -190,6 +199,11 @@ impl Store {
     pub fn new(session: Session, environment: Environment) -> Self {
         Self {
             state: State::default(),
+            deleted_archive: None,
+            archive_switching: false,
+            archive_write: None,
+            archive_write_generation: 0,
+            archive_status: ArchiveStatus::Ready,
             session,
             environment,
             forwarding: HashMap::new(),
@@ -344,6 +358,15 @@ impl Store {
         &self.state
     }
 
+    pub(crate) fn deleted_archive(&self) -> Option<&Archive> {
+        if self.archive_switching {
+            return None;
+        }
+        self.deleted_archive
+            .as_ref()
+            .filter(|archive| self.state.is_signed_in_as(archive.owner()))
+    }
+
     pub(crate) fn is_premium(&self) -> bool {
         self.state
             .current_user()
@@ -381,6 +404,7 @@ impl Store {
             }) if !unread.is_empty() => Some(UnreadReaction(*chat, *message)),
             _ => None,
         };
+        self.observe_archive(&event, cx);
         self.state.apply(event);
         if let Some(reaction) = reaction {
             cx.emit(reaction);
@@ -431,7 +455,14 @@ impl Store {
         messages: Vec<Message>,
         cx: &mut Context<Self>,
     ) {
+        let ids = self
+            .deleted_archive()
+            .is_some_and(|archive| archive.watching(key.chat) && self.archive_allowed(key.chat))
+            .then(|| messages.iter().map(|message| message.id).collect());
         self.state.add_history_page(key, page, messages);
+        if let Some(ids) = ids {
+            self.observe_page(key, ids);
+        }
         cx.notify();
     }
 

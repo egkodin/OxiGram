@@ -16,6 +16,8 @@ use futures::future::{self, Either, Shared};
 use gpui::{App, Global, KeyBinding, Menu, MenuItem, actions};
 use td_api::functions::Close;
 
+use crate::tg_ws_proxy::RunningProxy;
+
 actions!(oxigram, [Quit]);
 
 const APP_NAME: &str = "OxiGram";
@@ -43,6 +45,7 @@ struct Running {
 struct Shutdown {
     clients: Vec<Running>,
     stopper: Option<tg::Stopper>,
+    proxy: Option<RunningProxy>,
     is_quitting: bool,
     /// Start oxigram again once TDLib has closed (`Core::Restart`).
     is_restarting: bool,
@@ -76,6 +79,7 @@ pub(crate) fn init(cx: &mut App, stopper: Option<tg::Stopper>) {
     cx.set_global(Shutdown {
         clients: Vec::new(),
         stopper,
+        proxy: None,
         is_quitting: false,
         is_restarting: false,
     });
@@ -89,11 +93,18 @@ pub(crate) fn init(cx: &mut App, stopper: Option<tg::Stopper>) {
     cx.observe_global::<features::Lang>(set_menus).detach();
     cx.on_app_quit(|cx| {
         let saved = features::settings::flush(cx);
-        let shutdown = cx.global::<Shutdown>();
+        let shutdown = cx.global_mut::<Shutdown>();
+        shutdown.is_quitting = true;
         let stopper = shutdown.stopper.clone();
         let closed = stopper.as_ref().map(|_| shutdown.close_all());
+        let proxy = shutdown.proxy.take();
         let executor = cx.background_executor().clone();
+        // Begin reaping immediately: the OS quit hook has a short deadline.
+        let reaped = proxy.map(|proxy| executor.spawn(async move { drop(proxy) }));
         async move {
+            if let Some(reaped) = reaped {
+                reaped.await;
+            }
             saved.await;
             if let (Some(closed), Some(stopper)) = (closed, stopper) {
                 closed.await;
@@ -116,6 +127,29 @@ fn set_menus(cx: &mut App) {
         items: vec![MenuItem::action(quit, Quit)],
         disabled: false,
     }]);
+}
+
+/// Registers TDLib after asynchronous startup, without installing quit hooks again.
+pub(crate) fn set_stopper(cx: &mut App, stopper: tg::Stopper) {
+    cx.global_mut::<Shutdown>().stopper = Some(stopper);
+}
+
+/// Retain the helper until TDLib closes, then reap it before the launcher exits.
+pub(crate) fn set_proxy(cx: &mut App, proxy: RunningProxy) {
+    cx.global_mut::<Shutdown>().proxy = Some(proxy);
+}
+
+pub(crate) fn proxy_status(
+    cx: &mut App,
+) -> Option<std::io::Result<Option<std::process::ExitStatus>>> {
+    cx.global_mut::<Shutdown>()
+        .proxy
+        .as_mut()
+        .map(RunningProxy::try_wait)
+}
+
+pub(crate) fn take_proxy(cx: &mut App) -> Option<RunningProxy> {
+    cx.global_mut::<Shutdown>().proxy.take()
 }
 
 /// Makes `client` the one quitting closes for `account`, in place of one
@@ -169,6 +203,11 @@ pub(crate) fn quit(cx: &mut App) {
         if let Some(stopper) = stopper {
             cx.background_executor()
                 .spawn(async move { stopper.stop() })
+                .await;
+        }
+        if let Some(proxy) = cx.update(take_proxy) {
+            cx.background_executor()
+                .spawn(async move { drop(proxy) })
                 .await;
         }
         cx.update(features::settings::flush).await;

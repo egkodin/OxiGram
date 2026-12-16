@@ -130,6 +130,74 @@ pub(crate) fn visible_window(cx: &mut App) -> Option<AnyWindowHandle> {
         .map(|_| handle)
 }
 
+const HIDDEN_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub(crate) async fn wait_for_window(
+    cx: &gpui::AsyncApp,
+    background: &gpui::BackgroundExecutor,
+) -> Option<AnyWindowHandle> {
+    loop {
+        if cx.update(|cx| shutdown::is_quitting(cx)) {
+            return None;
+        }
+        if let Some(window) = cx.update(visible_window) {
+            return Some(window);
+        }
+        // A window can be recreated hours later; keep the pending prompt, not
+        // the handle of the window that received the initial offer.
+        background.timer(HIDDEN_RETRY).await;
+    }
+}
+
+pub(crate) async fn proxy_stopped(cx: &mut gpui::AsyncApp) {
+    use features::lang::tr;
+    use i18n::key;
+    let background = cx.background_executor().clone();
+    while let Some(window) = wait_for_window(cx, &background).await {
+        let Ok(decision) = window.update(cx, |_, window, cx| {
+            window.prompt(
+                gpui::PromptLevel::Warning,
+                &tr(cx, key::oxigram_proxy_stopped),
+                Some(&tr(cx, key::oxigram_proxy_stopped_detail)),
+                &[
+                    gpui::PromptButton::ok(tr(cx, key::lng_restart_button)),
+                    gpui::PromptButton::cancel(tr(cx, key::lng_cancel)),
+                ],
+                cx,
+            )
+        }) else {
+            background.timer(HIDDEN_RETRY).await;
+            continue;
+        };
+        match decision.await {
+            Ok(0) => {
+                let _ = window.update(cx, |_, window, cx| {
+                    window.dispatch_action(Box::new(features::RestartApp), cx);
+                });
+                return;
+            }
+            Ok(_) => return,
+            Err(_) => background.timer(HIDDEN_RETRY).await,
+        }
+    }
+}
+
+/// Updates both the current root and what a future tray reopen displays.
+pub(crate) fn set_content(cx: &mut App, content: Content) {
+    let desktop = cx.global_mut::<Desktop>();
+    desktop.content = content.clone();
+    if let Some(handle) = desktop.window {
+        let _ = handle.update(cx, |_, window, cx| match content {
+            Content::Signed(accounts) => {
+                window.replace_root(cx, |window, cx| Root::new(accounts, window, cx));
+            }
+            Content::Notice(notice) => {
+                window.replace_root(cx, |_, _| Notice { notice });
+            }
+        });
+    }
+}
+
 fn open(cx: &mut App) -> anyhow::Result<()> {
     let desktop = cx.global::<Desktop>();
     let content = desktop.content.clone();
@@ -276,6 +344,60 @@ mod tests {
             show(cx);
             assert_eq!(cx.windows().len(), 1);
         });
+    }
+
+    #[gpui::test]
+    fn startup_failure_replaces_the_placeholder_and_survives_tray_reopen(cx: &mut TestAppContext) {
+        let first = start(cx, true);
+        let failure = SharedString::from("Cannot start the local proxy");
+        let check_notice = |handle: AnyWindowHandle, cx: &mut App| {
+            handle
+                .update(cx, |_, window, cx| {
+                    let notice = window.root::<Notice>().flatten().expect("notice root");
+                    assert_eq!(notice.read(cx).notice, failure);
+                })
+                .expect("reachable window");
+        };
+        cx.update(|cx| {
+            set_content(cx, Content::Notice(failure.clone()));
+            check_notice(first, cx);
+            assert_eq!(cx.windows().len(), 1);
+            assert!(!shutdown::is_quitting(cx));
+        });
+        VisualTestContext::from_window(first, cx).update(|window, _| window.remove_window());
+        cx.update(|cx| {
+            assert!(cx.windows().is_empty());
+            show(cx);
+            let restored = cx.windows()[0];
+            assert_ne!(restored.window_id(), first.window_id());
+            check_notice(restored, cx);
+        });
+    }
+
+    #[gpui::test]
+    fn proxy_failure_waits_for_the_reopened_window(cx: &mut TestAppContext) {
+        let first = start(cx, true);
+        let mut visual = VisualTestContext::from_window(first, cx);
+        visual.update(|window, _| window.remove_window());
+        cx.update(|cx| cx.spawn(async move |cx| proxy_stopped(cx).await).detach());
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        cx.update(show);
+        // GPUI's test platform opens windows without the OS focus event.
+        let restored = cx.windows()[0];
+        assert_ne!(first.window_id(), restored.window_id());
+        restored
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(visible_window).is_some());
+        cx.executor().advance_clock(HIDDEN_RETRY);
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        cx.update(|cx| assert!(!shutdown::is_quitting(cx)));
     }
 
     #[gpui::test]

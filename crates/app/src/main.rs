@@ -8,6 +8,7 @@ mod device;
 mod notifications;
 mod paths;
 mod shutdown;
+mod tg_ws_proxy;
 mod updates;
 
 use anyhow::Context as _;
@@ -29,13 +30,19 @@ const SETTINGS_FILE: &str = "settings.json";
 
 fn main() -> anyhow::Result<()> {
     install_panic_hook();
+    let mut args = std::env::args().skip(1);
+    let command = args.next();
+    if command.as_deref() == Some("--check-tg-ws-proxy") {
+        let address = tg_ws_proxy::check()?;
+        println!("tg-ws-proxy listened on {address}");
+        return Ok(());
+    }
     init_logging()?;
     tg::execute(&SetLogStream {
         log_stream: Box::new(LogStream::Empty(LogStreamEmpty {})),
     })
     .context("disabling TDLib's native log")?;
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
+    match command.as_deref() {
         Some("--version") => return print_version(),
         Some("--check-release-configuration") => {
             if let Some(expected) = args.next() {
@@ -54,24 +61,11 @@ fn main() -> anyhow::Result<()> {
         media::silence_output();
     }
     let environment = environment();
-    let data =
-        paths::data_dir(environment).map_err(|error| SharedString::from(format!("{error:#}")));
+    let use_managed_proxy = command.as_deref() == Some("--managed-proxy") || tg_ws_proxy::enabled();
+    let data = paths::data_dir(environment, use_managed_proxy)
+        .map_err(|error| SharedString::from(format!("{error:#}")));
     let settings = data.as_ref().ok().map(|dir| dir.join(SETTINGS_FILE));
     let profile = data.as_ref().ok().cloned();
-    let connection = credentials::from_env()
-        .map_err(|error| SharedString::from(error.to_string()))
-        .and_then(|credentials| {
-            let data = data?;
-            let parameters = parameters(credentials, environment, &data)
-                .map_err(|error| SharedString::from(format!("{error:#}")))?;
-            let runtime = tg::Runtime::start()
-                .context("starting TDLib")
-                .map_err(|error| SharedString::from(format!("{error:#}")))?;
-            Ok((runtime, parameters, data))
-        });
-    if connection.is_err() {
-        tracing::error!("cannot start a Telegram connection");
-    }
     let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
     app.on_reopen(desktop::show);
     app.run(move |cx: &mut App| {
@@ -89,25 +83,66 @@ fn main() -> anyhow::Result<()> {
         // Before the window opens: windows read the zoom as they are made.
         #[cfg(target_os = "macos")]
         gpui_macos::set_interface_zoom(features::settings::interface_zoom(cx));
-        let content = match connection {
-            Ok((runtime, mut parameters, data)) => {
-                if let Some(device_model) = features::settings::custom_device_model(cx) {
-                    parameters.device_model = device_model;
-                }
-                desktop::Content::Signed(client::start(runtime, parameters, data, cx))
-            }
-            Err(notice) => {
-                shutdown::init(cx, None);
-                desktop::Content::Notice(notice)
-            }
-        };
-        if let Err(error) = desktop::init(cx, content) {
+        shutdown::init(cx, None);
+        let connecting = features::lang::tr(cx, i18n::key::lng_connecting);
+        if let Err(error) = desktop::init(cx, desktop::Content::Notice(connecting)) {
             tracing::error!("{error:#}");
             shutdown::quit(cx);
             return;
         }
         cx.activate(true);
         updates::schedule(cx, profile);
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            let ready = background
+                .spawn(async move {
+                    let credentials = credentials::from_env().map_err(|error| error.to_string())?;
+                    let data = data.map_err(|error| error.to_string())?;
+                    let parameters = parameters(credentials, environment, &data)
+                        .map_err(|error| format!("{error:#}"))?;
+                    // A configured helper must be ready before starting TDLib.
+                    let proxy = use_managed_proxy
+                        .then(|| tg_ws_proxy::launch(environment))
+                        .transpose()
+                        .map_err(|error| format!("Cannot start tg-ws-proxy: {error}"))?;
+                    Ok::<_, String>((parameters, data, proxy))
+                })
+                .await;
+            cx.update(move |cx| {
+                if shutdown::is_quitting(cx) {
+                    // The preparation worker may finish after Quit. Reap any
+                    // helper off the UI thread, without starting a client.
+                    cx.background_executor()
+                        .spawn(async move { drop(ready) })
+                        .detach();
+                    return;
+                }
+                let content = match ready.and_then(|(parameters, data, proxy)| {
+                    tg::Runtime::start()
+                        .map(|runtime| (runtime, parameters, data, proxy))
+                        .map_err(|error| format!("Cannot start TDLib: {error:#}"))
+                }) {
+                    Ok((runtime, mut parameters, data, proxy)) => {
+                        if let Some(device_model) = features::settings::custom_device_model(cx) {
+                            parameters.device_model = device_model;
+                        }
+                        let proxy = proxy.map(|(process, endpoint)| {
+                            client::watch_proxy(process, cx);
+                            endpoint
+                        });
+                        desktop::Content::Signed(client::start(
+                            runtime, parameters, data, proxy, cx,
+                        ))
+                    }
+                    Err(notice) => {
+                        tracing::error!("cannot start a Telegram connection");
+                        desktop::Content::Notice(notice.into())
+                    }
+                };
+                desktop::set_content(cx, content);
+            });
+        })
+        .detach();
     });
     Ok(())
 }
