@@ -4,6 +4,7 @@
 mod account;
 pub use account::{accounts, store};
 mod chat_list;
+pub mod managed_proxy;
 pub mod settings;
 pub(crate) use chat_list::{contacts_box, dialogs, recipients_box};
 mod overlay;

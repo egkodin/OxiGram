@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Point, Render,
     StatefulInteractiveElement as _, Styled, Subscription, Task, Window, anchored, deferred, div,
-    px,
+    prelude::*, px,
 };
 use i18n::key;
 use model::ConnectionState;
@@ -68,16 +68,19 @@ impl Focusable for ProxiesBox {
 
 pub(super) fn show(env: &Env, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx: &mut Context<ProxiesBox>| {
-        let session = env.store().read(cx).session().clone();
-        let ipv6 = crate::store::spawn(session.bool_option(PREFER_IPV6), cx);
-        let ipv6 = cx.spawn(async move |this, cx| match ipv6.await {
-            Ok(value) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.prefer_ipv6 = Some(value);
-                    cx.notify();
-                });
-            }
-            Err(error) => tracing::warn!(%error, "reading prefer_ipv6 failed"),
+        let managed = crate::managed_proxy::active(cx);
+        let ipv6 = (!managed).then(|| {
+            let session = env.store().read(cx).session().clone();
+            let request = crate::store::spawn(session.bool_option(PREFER_IPV6), cx);
+            cx.spawn(async move |this, cx| match request.await {
+                Ok(value) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.prefer_ipv6 = Some(value);
+                        cx.notify();
+                    });
+                }
+                Err(error) => tracing::warn!(%error, "reading prefer_ipv6 failed"),
+            })
         });
         let store = cx.observe(env.store(), |_, _, cx| cx.notify());
         let mut this = ProxiesBox {
@@ -87,10 +90,12 @@ pub(super) fn show(env: &Env, window: &mut Window, cx: &mut App) {
             prefer_ipv6: None,
             menu: None,
             focus: cx.focus_handle(),
-            _tasks: vec![ipv6],
+            _tasks: ipv6.into_iter().collect(),
             _store: store,
         };
-        this.reload(cx);
+        if !managed {
+            this.reload(cx);
+        }
         this
     });
     env.layers()
@@ -322,6 +327,13 @@ impl ProxiesBox {
     }
 
     fn content(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let controls = div()
+            .flex()
+            .flex_col()
+            .children(crate::managed_proxy::control(cx));
+        if crate::managed_proxy::active(cx) {
+            return controls;
+        }
         let ipv6 = PROXY_TRY_IPV6_PADDING;
         let using = PROXY_USE_PADDING;
         let is_custom = self
@@ -367,9 +379,7 @@ impl ProxiesBox {
             .enumerate()
             .map(|(index, saved)| self.row(index, saved, cx))
             .collect();
-        div()
-            .flex()
-            .flex_col()
+        controls
             .child(
                 padded(ipv6).child(
                     Checkbox::new(
@@ -415,16 +425,18 @@ impl Render for ProxiesBox {
             .width(px_of(BOX_WIDE_WIDTH))
             .title(tr(cx, key::lng_proxy_settings))
             .row(self.content(cx))
-            .button(
-                RoundButton::new(
-                    "proxies-add",
-                    &DEFAULT_BOX.button,
-                    tr(cx, key::lng_proxy_add),
+            .when(!crate::managed_proxy::active(cx), |frame| {
+                frame.button(
+                    RoundButton::new(
+                        "proxies-add",
+                        &DEFAULT_BOX.button,
+                        tr(cx, key::lng_proxy_add),
+                    )
+                    .on_click(move |_, window, cx| {
+                        let _ = add.update(cx, |this, cx| this.edit(None, window, cx));
+                    }),
                 )
-                .on_click(move |_, window, cx| {
-                    let _ = add.update(cx, |this, cx| this.edit(None, window, cx));
-                }),
-            )
+            })
             .button(
                 RoundButton::new("proxies-close", &DEFAULT_BOX.button, tr(cx, key::lng_close))
                     .on_click(move |_, window, cx| {

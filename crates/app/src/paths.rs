@@ -30,19 +30,20 @@ pub(crate) fn create_private(dir: &Path) -> std::io::Result<()> {
 
 /// The per-user data directory: Application Support on macOS, `%APPDATA%`
 /// on Windows, `$XDG_DATA_HOME` elsewhere.
-pub(crate) fn data_dir(environment: Environment, managed_proxy: bool) -> anyhow::Result<PathBuf> {
-    let base = match env::var_os(DATA_DIR_VAR).filter(|dir| !dir.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            let platform = platform_dir()?;
-            adopt_legacy_dir(&platform.join(LEGACY_APP_DIR), &platform.join(APP_DIR))?;
-            platform.join(APP_DIR)
-        }
-    };
-    Ok(profile_dir(base, environment, managed_proxy))
+pub(crate) fn data_root() -> anyhow::Result<PathBuf> {
+    Ok(
+        match env::var_os(DATA_DIR_VAR).filter(|dir| !dir.is_empty()) {
+            Some(dir) => PathBuf::from(dir),
+            None => {
+                let platform = platform_dir()?;
+                adopt_legacy_dir(&platform.join(LEGACY_APP_DIR), &platform.join(APP_DIR))?;
+                platform.join(APP_DIR)
+            }
+        },
+    )
 }
 
-fn profile_dir(base: PathBuf, environment: Environment, managed_proxy: bool) -> PathBuf {
+pub(crate) fn profile_dir(base: PathBuf, environment: Environment, managed_proxy: bool) -> PathBuf {
     // TDLib persists the active proxy, so keep this mode's account DB separate.
     let base = if managed_proxy {
         base.join("tg-ws-proxy")
@@ -53,6 +54,15 @@ fn profile_dir(base: PathBuf, environment: Environment, managed_proxy: bool) -> 
         Environment::Production => base,
         Environment::Test => base.join(TEST_DIR),
     }
+}
+
+/// Keep the profile choice outside either database. Test and production
+/// can select the proxy independently, even when they share a data root.
+pub(crate) fn managed_proxy_preference(base: &Path, environment: Environment) -> PathBuf {
+    base.join(match environment {
+        Environment::Production => "managed-proxy-enabled",
+        Environment::Test => "managed-proxy-test-enabled",
+    })
 }
 
 /// Moves a legacy profile once, when the current profile does not exist.
@@ -141,6 +151,19 @@ mod tests {
                 assert_ne!(account_dir(&managed, slot), account_dir(&direct, slot));
             }
         }
+    }
+
+    #[test]
+    fn production_and_test_proxy_preferences_do_not_share_a_marker() {
+        let root = Path::new("profiles");
+        assert_ne!(
+            managed_proxy_preference(root, Environment::Production),
+            managed_proxy_preference(root, Environment::Test),
+        );
+        assert_eq!(
+            managed_proxy_preference(root, Environment::Production).parent(),
+            Some(root),
+        );
     }
 
     #[test]

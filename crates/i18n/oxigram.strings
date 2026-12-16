@@ -43,3 +43,10 @@
 
 "oxigram_deleted_saving" = "Saving archive settings…";
 "oxigram_deleted_read_failed" = "Cannot open the local archive. The file was left untouched. Restore the original archive and profile key from a backup, then restart OxiGram.";
+
+"oxigram_managed_proxy" = "Use built-in Telegram proxy";
+"oxigram_managed_proxy_detail" = "The built-in proxy uses a separate profile. You may need to sign in again.";
+"oxigram_managed_proxy_pending" = "Quit OxiGram and open it again to switch profiles. Closing the window is not enough.";
+"oxigram_managed_proxy_forced" = "This launch forced the proxy on. Quit and open OxiGram normally to apply this setting.";
+"oxigram_managed_proxy_saving" = "Saving proxy preference…";
+"oxigram_managed_proxy_save_failed" = "Could not save the preference. The previous setting is unchanged.";

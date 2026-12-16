@@ -93,6 +93,7 @@ pub(crate) fn init(cx: &mut App, stopper: Option<tg::Stopper>) {
     cx.observe_global::<features::Lang>(set_menus).detach();
     cx.on_app_quit(|cx| {
         let saved = features::settings::flush(cx);
+        let proxy_preference = features::managed_proxy::flush(cx);
         let shutdown = cx.global_mut::<Shutdown>();
         shutdown.is_quitting = true;
         let stopper = shutdown.stopper.clone();
@@ -105,7 +106,7 @@ pub(crate) fn init(cx: &mut App, stopper: Option<tg::Stopper>) {
             if let Some(reaped) = reaped {
                 reaped.await;
             }
-            saved.await;
+            future::join(saved, proxy_preference).await;
             if let (Some(closed), Some(stopper)) = (closed, stopper) {
                 closed.await;
                 tracing::info!("TDLib closed");
@@ -210,7 +211,13 @@ pub(crate) fn quit(cx: &mut App) {
                 .spawn(async move { drop(proxy) })
                 .await;
         }
-        cx.update(features::settings::flush).await;
+        let (settings, proxy_preference) = cx.update(|cx| {
+            (
+                features::settings::flush(cx),
+                features::managed_proxy::flush(cx),
+            )
+        });
+        future::join(settings, proxy_preference).await;
         cx.update(|cx| {
             let shutdown = cx.global_mut::<Shutdown>();
             shutdown.stopper = None;

@@ -61,9 +61,21 @@ fn main() -> anyhow::Result<()> {
         media::silence_output();
     }
     let environment = environment();
-    let use_managed_proxy = command.as_deref() == Some("--managed-proxy") || tg_ws_proxy::enabled();
-    let data = paths::data_dir(environment, use_managed_proxy)
-        .map_err(|error| SharedString::from(format!("{error:#}")));
+    let forced_proxy = command.as_deref() == Some("--managed-proxy") || tg_ws_proxy::enabled();
+    let startup = paths::data_root().and_then(|base| {
+        let marker = paths::managed_proxy_preference(&base, environment);
+        let preference = features::managed_proxy::Preference::read(marker, forced_proxy)
+            .context("reading the built-in proxy preference")?;
+        let data = paths::profile_dir(base, environment, preference.enabled());
+        Ok((data, preference))
+    });
+    let (data, proxy_preference) = match startup {
+        Ok((data, preference)) => (Ok(data), Some(preference)),
+        Err(error) => (Err(SharedString::from(format!("{error:#}"))), None),
+    };
+    let use_managed_proxy = proxy_preference
+        .as_ref()
+        .is_some_and(features::managed_proxy::Preference::enabled);
     let settings = data.as_ref().ok().map(|dir| dir.join(SETTINGS_FILE));
     let profile = data.as_ref().ok().cloned();
     let app = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
@@ -76,6 +88,9 @@ fn main() -> anyhow::Result<()> {
             return;
         }
         features::init(cx);
+        if let Some(preference) = proxy_preference {
+            preference.install(cx);
+        }
         match settings {
             Some(path) => features::load_profile(path, cx),
             None => tracing::warn!("settings unavailable because the data directory is unusable"),
