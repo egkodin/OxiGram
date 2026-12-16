@@ -90,6 +90,13 @@ separate process, so no Python installation or separate download is needed.
 The proxy is off by default. From source, run a normal package build (without
 `--bin`) so both executables are built before starting the managed profile.
 
+In the app, open **Settings → Advanced → Connection type**, and tick
+**Use built-in Telegram proxy**. Quit OxiGram completely, then open it again;
+closing the window only leaves it in the tray. Uncheck the same option and
+reopen OxiGram normally to go back to your usual profile. The preference is
+shared between the two profiles, but the accounts and databases stay separate.
+**Proxy settings** on the sign-in screen can change the same option.
+
 Quit any running OxiGram before switching modes. Start it with
 `--managed-proxy` (or set `OXIGRAM_TG_WS_PROXY=1` for the process):
 

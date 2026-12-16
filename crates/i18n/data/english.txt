@@ -17236,6 +17236,18 @@ oxigram_intro_premium_required
 Signing in to this number from a new device requires Telegram Premium, which only Telegram's mobile apps can sell. Buy it there, then sign in here again.
 
 Support: {email}
+oxigram_managed_proxy
+Use built-in Telegram proxy
+oxigram_managed_proxy_detail
+The built-in proxy uses a separate profile. You may need to sign in again.
+oxigram_managed_proxy_forced
+This launch forced the proxy on. Quit and open OxiGram normally to apply this setting.
+oxigram_managed_proxy_pending
+Quit OxiGram and open it again to switch profiles. Closing the window is not enough.
+oxigram_managed_proxy_save_failed
+Could not save the preference. The previous setting is unchanged.
+oxigram_managed_proxy_saving
+Saving proxy preference…
 oxigram_payment_form_later
 Checkout isn't in OxiGram yet. Buy it in another Telegram app.
 oxigram_proxy_setup_detail

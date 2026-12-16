@@ -1,5 +1,13 @@
 # Progress
 
+## Built-in proxy switch (2026-12-16)
+
+- Proxy settings choose the profile for the next launch. Explicit launch
+  options still work, and the startup notice allows turning off a previously
+  enabled proxy even if the helper cannot start.
+- Direct and proxy accounts stay isolated. External proxy controls are hidden
+  when the built-in proxy is managing Telegram connections.
+
 ## Archive and managed proxy follow-up (2026-12-15)
 
 - The managed helper starts off the UI thread after the window opens. TDLib

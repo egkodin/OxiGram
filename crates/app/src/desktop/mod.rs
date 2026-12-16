@@ -283,9 +283,16 @@ impl Render for Notice {
             .flex()
             .items_center()
             .justify_center()
+            .flex_col()
+            .gap_3()
             .bg(ui::color(cx, ColorRef::Palette(ColorId::WindowBg)))
             .text_color(ui::color(cx, ColorRef::Palette(ColorId::WindowFg)))
-            .child(self.notice.clone());
+            .child(self.notice.clone())
+            .children(
+                features::managed_proxy::active(cx)
+                    .then(|| features::managed_proxy::control(cx))
+                    .flatten(),
+            );
         div()
             .size_full()
             .flex()

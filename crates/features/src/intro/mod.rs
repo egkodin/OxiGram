@@ -640,6 +640,11 @@ impl Render for Intro {
                 }
             }))
             .child(content)
+            .children(
+                matches!(self.current().kind(), Kind::Qr | Kind::Phone)
+                    .then(|| crate::managed_proxy::sign_in_link(cx, self.shared.layers.clone()))
+                    .flatten(),
+            )
     }
 }
 
