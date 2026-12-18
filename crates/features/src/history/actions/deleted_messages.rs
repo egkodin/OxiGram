@@ -8,12 +8,12 @@ use gpui::{
 };
 use i18n::key;
 use jiff::ZonedDateTime;
-use model::chat::Chat;
+use model::chats::ChatDirectory;
 use model::thread::Key;
 use style::layers::{BOX_LABEL, BOX_MAX_LIST_HEIGHT, BOX_PADDING, BOX_WIDTH, DEFAULT_BOX};
 use ui::{BoxFrame, FlatLabel, Markup, RoundButton};
 
-use crate::lang::tr;
+use crate::lang::{strings, tr};
 use crate::layers::{Dismiss, Layers};
 use crate::store::ArchiveStatus;
 use crate::store::deleted_archive::Entry;
@@ -75,7 +75,13 @@ impl DeletedMessagesBox {
     }
 }
 
-fn row(index: usize, entry: &Entry, width: Pixels) -> impl IntoElement {
+fn row(
+    index: usize,
+    entry: &Entry,
+    width: Pixels,
+    language: &i18n::Strings,
+    chats: ChatDirectory<'_>,
+) -> impl IntoElement {
     let date = crate::presentation::date_format::at(
         i64::from(entry.date),
         ZonedDateTime::now().time_zone(),
@@ -96,7 +102,7 @@ fn row(index: usize, entry: &Entry, width: Pixels) -> impl IntoElement {
             FlatLabel::new(
                 ("deleted-text", index),
                 &BOX_LABEL,
-                Markup::plain(entry.text.clone()),
+                Markup::plain(entry.describe(language, chats)),
             )
             .width(width),
         )
@@ -107,33 +113,22 @@ impl Render for DeletedMessagesBox {
         let store = self.store.read(cx);
         let archive = store.deleted_archive();
         let status = store.archive_status();
-        let allowed = store
-            .state()
-            .chats()
-            .chat(self.key.chat)
-            .is_some_and(Chat::allows_deleted_archive);
         let watching = archive.is_some_and(|archive| archive.watching(self.key.chat));
         let box_width = px_of(BOX_WIDTH).min(window.viewport_size().width - px(24.0));
         let text_width = box_width - px_of(BOX_PADDING.left) * 2.0;
+        let language = strings(cx);
+        let chats = store.state().chats();
         let rows: Vec<_> = archive
             .into_iter()
-            .filter(|_| allowed)
             .flat_map(|archive| archive.entries(self.key.chat))
             .enumerate()
-            .map(|(index, entry)| row(index, entry, text_width))
+            .map(|(index, entry)| row(index, entry, text_width, language, chats))
             .collect();
         let has_entries = !rows.is_empty();
         let height = px_of(BOX_MAX_LIST_HEIGHT)
             .min(window.viewport_size().height - px(200.0))
             .max(px(80.0));
-        let about = tr(
-            cx,
-            if allowed {
-                key::oxigram_deleted_about
-            } else {
-                key::oxigram_deleted_unavailable
-            },
-        );
+        let about = tr(cx, key::oxigram_deleted_about);
         let list = div()
             .id("deleted-messages-list")
             .flex()
@@ -143,7 +138,7 @@ impl Render for DeletedMessagesBox {
             .overflow_y_scroll()
             .children(rows)
             .children(
-                (allowed && !has_entries && status != ArchiveStatus::ReadFailed)
+                (!has_entries && status != ArchiveStatus::ReadFailed)
                     .then(|| div().child(tr(cx, key::oxigram_deleted_empty))),
             );
         let entity = cx.entity();
@@ -167,7 +162,6 @@ impl Render for DeletedMessagesBox {
             }))
             .children(
                 (archive.is_some()
-                    && (allowed || watching)
                     && (watching
                         || !matches!(
                             status,

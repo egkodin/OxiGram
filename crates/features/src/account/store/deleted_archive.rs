@@ -1,5 +1,7 @@
-//! Per-account text snapshots. Incoming messages stay in memory until TDLib
-//! reports a permanent deletion.
+//! Per-account copies of message content. Incoming messages stay in memory
+//! until TDLib reports a permanent deletion.
+
+mod snapshot;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
@@ -13,21 +15,56 @@ use model::message::{Content, Message};
 use model::{ChatId, MessageId, UserId};
 use serde::{Deserialize, Serialize};
 
+use snapshot::{PollSnapshot, Snapshot, is_expired_placeholder};
+
 const CANDIDATE_LIMIT: usize = 512;
 const ARCHIVE_LIMIT: usize = 256;
 const TEXT_BUDGET: usize = 1024 * 1024;
 const TEXT_LIMIT: usize = 16 * 1024;
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Entry {
     chat: i64,
     message: i64,
     pub(crate) date: i32,
     pub(crate) author: String,
-    pub(crate) text: String,
+    content: Snapshot,
     #[serde(skip)]
     revision: i32,
+}
+
+#[derive(Deserialize)]
+struct StoredEntry {
+    chat: i64,
+    message: i64,
+    date: i32,
+    #[serde(default)]
+    author: String,
+    /// Legacy archives stored only plain text.
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    content: Option<Snapshot>,
+}
+
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = StoredEntry::deserialize(deserializer)?;
+        let content = match (stored.content, stored.text) {
+            (Some(content), _) => content,
+            (None, Some(text)) => Snapshot::Text { text },
+            (None, None) => return Err(serde::de::Error::missing_field("content")),
+        };
+        Ok(Self {
+            chat: stored.chat,
+            message: stored.message,
+            date: stored.date,
+            author: stored.author,
+            content,
+            revision: 0,
+        })
+    }
 }
 
 impl Entry {
@@ -35,16 +72,24 @@ impl Entry {
         self.chat == chat.0 && self.message == message.0
     }
 
-    fn update_text(&mut self, content: &Content) -> bool {
-        if let Content::Text { text, .. } = content
-            && !text.text.is_empty()
-            && text.text.len() <= TEXT_LIMIT
-        {
-            self.text.clone_from(&text.text);
-            return true;
-        }
-        false
+    pub(crate) fn describe(
+        &self,
+        strings: &i18n::Strings,
+        chats: model::chats::ChatDirectory<'_>,
+    ) -> String {
+        self.content.describe(strings, chats, &self.author)
     }
+}
+
+fn snapshot_from(content: &Content) -> Option<Snapshot> {
+    if is_expired_placeholder(content) {
+        return None;
+    }
+    let snapshot = Snapshot::from(content);
+    if matches!(&snapshot, Snapshot::Text { text } if text.is_empty()) {
+        return None;
+    }
+    (snapshot.bytes() <= TEXT_LIMIT).then_some(snapshot)
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -133,7 +178,9 @@ impl Archive {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Saved::default(),
             Err(error) => return Err(error),
         };
-        saved.entries.retain(|entry| entry.text.len() <= TEXT_LIMIT);
+        saved
+            .entries
+            .retain(|entry| entry.content.bytes() <= TEXT_LIMIT);
         while saved.entries.len() > ARCHIVE_LIMIT {
             saved.entries.pop_front();
         }
@@ -203,55 +250,75 @@ impl Archive {
             return;
         }
         let previous = self.take_candidate(message.chat, message.id);
-        if message.is_outgoing
-            || message.self_destruct.is_some()
-            || message.sending.is_some()
-            || message.schedule.is_some()
-        {
+        if message.is_outgoing || message.sending.is_some() || message.schedule.is_some() {
+            if let Some(entry) = previous {
+                self.candidates.push_back(entry);
+            }
             return;
         }
-        let previous = match previous {
+        let Some(snapshot) = snapshot_from(&message.content) else {
+            // An expired placeholder never replaces the content observed
+            // before it was opened.
+            if let Some(entry) = previous {
+                self.candidates.push_back(entry);
+            }
+            return;
+        };
+        let was_candidate = previous.is_some();
+        let mut entry = match previous {
             Some(entry) if entry.revision >= message.edit_date => {
                 self.candidates.push_back(entry);
                 return;
             }
-            other => other,
-        };
-        let mut entry = previous.unwrap_or_else(|| Entry {
-            chat: message.chat.0,
-            message: message.id.0,
-            date: message.date,
-            author: author().chars().take(256).collect(),
-            text: String::new(),
-            revision: message.edit_date,
-        });
-        entry.revision = message.edit_date;
-        if entry.update_text(&message.content) {
-            if self.candidates.len() == CANDIDATE_LIMIT {
-                let oldest = self
-                    .candidates
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, entry)| entry.date);
-                if let Some((index, oldest)) = oldest {
-                    if oldest.date > entry.date {
-                        return;
-                    }
-                    self.candidates.remove(index);
-                }
+            Some(mut entry) => {
+                entry.revision = message.edit_date;
+                entry.content = snapshot;
+                entry
             }
-            self.candidates.push_back(entry);
-            self.trim_candidates();
+            None => Entry {
+                chat: message.chat.0,
+                message: message.id.0,
+                date: message.date,
+                author: author().chars().take(256).collect(),
+                content: snapshot,
+                revision: message.edit_date,
+            },
+        };
+        entry.revision = message.edit_date;
+        if !was_candidate && self.candidates.len() == CANDIDATE_LIMIT {
+            let oldest = self
+                .candidates
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.date);
+            if let Some((index, oldest)) = oldest {
+                if oldest.date > entry.date {
+                    return;
+                }
+                self.candidates.remove(index);
+            }
         }
+        self.candidates.push_back(entry);
+        self.trim_candidates();
     }
 
     pub(crate) fn edit(&mut self, chat: ChatId, message: MessageId, content: &Content) {
-        if let Some(mut entry) = self.take_candidate(chat, message)
-            && entry.update_text(content)
-        {
-            self.candidates.push_back(entry);
-            self.trim_candidates();
-        }
+        let Some(snapshot) = snapshot_from(content) else {
+            return;
+        };
+        let Some(index) = self
+            .candidates
+            .iter()
+            .position(|entry| entry.is(chat, message))
+        else {
+            return;
+        };
+        let Some(mut entry) = self.candidates.remove(index) else {
+            return;
+        };
+        entry.content = snapshot;
+        self.candidates.push_back(entry);
+        self.trim_candidates();
     }
 
     pub(crate) fn edited_at(&mut self, chat: ChatId, message: MessageId, revision: i32) {
@@ -261,6 +328,28 @@ impl Archive {
             .find(|entry| entry.is(chat, message))
         {
             entry.revision = entry.revision.max(revision);
+        }
+    }
+
+    pub(crate) fn observe_poll(&mut self, poll: &model::poll::Poll) {
+        let snapshot = Snapshot::Poll {
+            poll: PollSnapshot::from(poll),
+        };
+        if snapshot.bytes() > TEXT_LIMIT {
+            return;
+        }
+        let mut changed = false;
+        for entry in &mut self.candidates {
+            if matches!(
+                &entry.content,
+                Snapshot::Poll { poll: current } if current.id == poll.id
+            ) {
+                entry.content = snapshot.clone();
+                changed = true;
+            }
+        }
+        if changed {
+            self.trim_candidates();
         }
     }
 
@@ -289,10 +378,11 @@ impl Archive {
     }
 
     fn trim_candidates(&mut self) {
-        if self.candidates.len() * TEXT_LIMIT <= TEXT_BUDGET {
-            return;
-        }
-        let mut bytes: usize = self.candidates.iter().map(|entry| entry.text.len()).sum();
+        let mut bytes: usize = self
+            .candidates
+            .iter()
+            .map(|entry| entry.content.bytes())
+            .sum();
         while bytes > TEXT_BUDGET {
             let Some(index) = self
                 .candidates
@@ -304,7 +394,7 @@ impl Archive {
                 break;
             };
             if let Some(entry) = self.candidates.remove(index) {
-                bytes -= entry.text.len();
+                bytes = bytes.saturating_sub(entry.content.bytes());
             }
         }
     }
@@ -348,15 +438,12 @@ impl Archive {
 }
 
 fn trim_saved(entries: &mut VecDeque<Arc<Entry>>) {
-    if entries.len() * TEXT_LIMIT <= TEXT_BUDGET {
-        return;
-    }
-    let mut bytes: usize = entries.iter().map(|entry| entry.text.len()).sum();
+    let mut bytes: usize = entries.iter().map(|entry| entry.content.bytes()).sum();
     while bytes > TEXT_BUDGET {
         let Some(entry) = entries.pop_front() else {
             break;
         };
-        bytes -= entry.text.len();
+        bytes = bytes.saturating_sub(entry.content.bytes());
     }
 }
 
@@ -384,7 +471,14 @@ fn persist(path: &Path, saved: &Saved, cipher: &XChaCha20Poly1305) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use model::message::{SelfDestruct, Sender};
+    use model::Secret;
+    use model::checklist::{Checklist, Task};
+    use model::file::File;
+    use model::location::Point;
+    use model::message::{
+        Expired, Media, Music, SelfDestruct, Sender, Service, SharedContact, VoiceNote,
+    };
+    use model::poll::{Poll, PollKind, PollOption};
     use model::text::FormattedText;
 
     fn load(dir: &Path, owner: UserId) -> io::Result<Archive> {
@@ -432,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_only_deleted_text_on_disk_and_isolates_accounts() {
+    fn keeps_only_deleted_copies_on_disk_and_isolates_accounts() {
         let directory = tempfile::tempdir().expect("create a local fixture");
         let chat = ChatId(1);
         let owner = UserId(3);
@@ -452,11 +546,10 @@ mod tests {
         assert!(reopened.watching(chat));
         assert_eq!(reopened.entries(chat).count(), 1);
         assert_eq!(
-            reopened
-                .entries(chat)
-                .next()
-                .map(|entry| entry.text.as_str()),
-            Some("edited fixture")
+            reopened.entries(chat).next().map(|entry| &entry.content),
+            Some(&Snapshot::Text {
+                text: "edited fixture".to_owned()
+            })
         );
         assert!(!reopened.deleted(chat, &[MessageId(11)]));
         let other = load(directory.path(), UserId(4)).expect("open other account");
@@ -484,8 +577,14 @@ mod tests {
         archive.observe(&original, String::new);
         assert!(archive.deleted(original.chat, &[original.id]));
         assert_eq!(
-            archive.entries(original.chat).next().expect("entry").text,
-            "edited fixture"
+            archive
+                .entries(original.chat)
+                .next()
+                .expect("entry")
+                .content,
+            Snapshot::Text {
+                text: "edited fixture".to_owned()
+            }
         );
     }
 
@@ -563,16 +662,43 @@ mod tests {
     }
 
     #[test]
-    fn skips_individually_self_destructing_outgoing_and_non_text_messages() {
+    fn keeps_one_time_and_non_text_but_skips_outgoing_and_unwatched() {
         let directory = tempfile::tempdir().expect("create a local fixture");
         let chat = ChatId(1);
         let mut archive = load(directory.path(), UserId(3)).expect("open archive");
         archive.set_watching(chat, true);
-        for message in [
-            Message {
-                self_destruct: Some(SelfDestruct::Immediately),
-                ..message(11)
+        let self_destructing = Message {
+            self_destruct: Some(SelfDestruct::Timer(60)),
+            content: Content::Voice {
+                caption: FormattedText::plain("one-time voice caption"),
+                note: Box::new(VoiceNote {
+                    duration: 5,
+                    waveform: Vec::new(),
+                    file: File {
+                        id: model::FileId(1),
+                        path: None,
+                        is_downloading: false,
+                        downloaded: 0,
+                        size: 0,
+                        uploaded: 0,
+                        is_uploading: false,
+                        prefix: model::file::Prefix::default(),
+                    },
+                    is_listened: false,
+                }),
             },
+            ..message(11)
+        };
+        archive.observe(&self_destructing, String::new);
+        assert!(archive.deleted(chat, &[self_destructing.id]));
+        assert_eq!(
+            archive.entries(chat).next().expect("entry").content,
+            Snapshot::Voice {
+                caption: "one-time voice caption".to_owned(),
+                duration: 5,
+            }
+        );
+        for message in [
             Message {
                 is_outgoing: true,
                 ..message(13)
@@ -583,11 +709,546 @@ mod tests {
             },
         ] {
             archive.observe(&message, String::new);
-            assert!(!archive.deleted(chat, &[message.id]));
+            if message.id == MessageId(13) {
+                assert!(!archive.deleted(chat, &[message.id]));
+            } else {
+                assert!(archive.deleted(chat, &[message.id]));
+            }
         }
         archive.observe(&message(15), String::new);
         archive.set_watching(chat, false);
         assert!(!archive.deleted(chat, &[MessageId(15)]));
+    }
+
+    #[test]
+    fn expiry_placeholder_does_not_replace_one_time_content() {
+        let directory = tempfile::tempdir().expect("create a local fixture");
+        let chat = ChatId(1);
+        let mut archive = load(directory.path(), UserId(3)).expect("open archive");
+        archive.set_watching(chat, true);
+        let original = Message {
+            self_destruct: Some(SelfDestruct::Immediately),
+            content: Content::Photo(Media {
+                caption: FormattedText::plain("one-time caption"),
+                ..Media::default()
+            }),
+            ..message(20)
+        };
+        archive.observe(&original, String::new);
+        let expired = Content::Service(Service::Expired(Expired::Photo));
+        archive.edit(chat, original.id, &expired);
+        archive.observe(
+            &Message {
+                edit_date: 100,
+                content: expired,
+                ..original.clone()
+            },
+            String::new,
+        );
+        assert!(archive.deleted(chat, &[original.id]));
+        assert_eq!(
+            archive.entries(chat).next().expect("entry").content,
+            Snapshot::Photo {
+                caption: "one-time caption".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn all_content_types_round_trip_and_describe() {
+        let file = File {
+            id: model::FileId(1),
+            path: None,
+            is_downloading: false,
+            downloaded: 0,
+            size: 0,
+            uploaded: 0,
+            is_uploading: false,
+            prefix: model::file::Prefix::default(),
+        };
+        let poll = Poll {
+            id: 1,
+            question: FormattedText::plain("Question?"),
+            options: vec![
+                PollOption {
+                    index: 0,
+                    text: FormattedText::plain("Yes"),
+                    voters: 2,
+                    percentage: 66,
+                    is_chosen: true,
+                    is_being_chosen: false,
+                },
+                PollOption {
+                    index: 1,
+                    text: FormattedText::plain("No"),
+                    voters: 1,
+                    percentage: 34,
+                    is_chosen: false,
+                    is_being_chosen: false,
+                },
+            ],
+            total_voters: 3,
+            is_anonymous: true,
+            allows_multiple_answers: false,
+            allows_revoting: true,
+            can_see_results: true,
+            is_closed: false,
+            close_date: 0,
+            kind: PollKind::Quiz {
+                correct: vec![0],
+                explanation: FormattedText::plain("Because."),
+            },
+        };
+        let checklist = Checklist {
+            title: FormattedText::plain("Trip"),
+            tasks: vec![
+                Task {
+                    id: 1,
+                    text: FormattedText::plain("Tickets"),
+                    completed_by: Some(Sender::User(UserId(2))),
+                },
+                Task {
+                    id: 2,
+                    text: FormattedText::plain("Hotel"),
+                    completed_by: None,
+                },
+            ],
+            others_can_mark_tasks_as_done: true,
+            can_mark_tasks_as_done: true,
+        };
+        let service = |service| Content::Service(service);
+        let contents = vec![
+            text("plain fixture"),
+            Content::Photo(Media {
+                caption: FormattedText::plain("photo caption"),
+                ..Media::default()
+            }),
+            Content::Video(Media {
+                caption: FormattedText::plain("video caption"),
+                duration: 42,
+                ..Media::default()
+            }),
+            Content::Animation(Media {
+                caption: FormattedText::plain("gif caption"),
+                duration: 3,
+                ..Media::default()
+            }),
+            Content::Document {
+                name: "notes.txt".to_owned(),
+                media: Media {
+                    caption: FormattedText::plain("document caption"),
+                    ..Media::default()
+                },
+            },
+            Content::Audio {
+                name: "track.mp3".to_owned(),
+                caption: FormattedText::plain("audio caption"),
+                music: Box::new(Music {
+                    title: "Track".to_owned(),
+                    performer: "Artist".to_owned(),
+                    duration: 125,
+                    file: file.clone(),
+                }),
+            },
+            Content::Voice {
+                caption: FormattedText::plain("voice caption"),
+                note: Box::new(VoiceNote {
+                    duration: 7,
+                    waveform: vec![1, 2, 3],
+                    file: file.clone(),
+                    is_listened: true,
+                }),
+            },
+            Content::VideoNote {
+                media: Box::new(Media {
+                    duration: 9,
+                    ..Media::default()
+                }),
+                is_viewed: false,
+            },
+            Content::Sticker {
+                emoji: "🙂".to_owned(),
+                picture: None,
+            },
+            Content::Emoji {
+                emoji: "🎲".to_owned(),
+                sticker: None,
+            },
+            Content::Contact(Box::new(SharedContact {
+                first_name: "Ann".to_owned(),
+                last_name: "Lee".to_owned(),
+                phone: Secret::new("15551234567"),
+                user: Some(UserId(8)),
+                has_vcard: false,
+            })),
+            Content::Location(Point::new(55.751_244, 37.618_423)),
+            Content::LiveLocation(Point::new(1.25, 2.5)),
+            Content::Venue {
+                point: Point::new(3.0, 4.0),
+                title: "Cafe".to_owned(),
+                address: "Main Street".to_owned(),
+            },
+            Content::Poll(Box::new(poll)),
+            Content::Checklist(Box::new(checklist)),
+            Content::Game {
+                title: "Chess".to_owned(),
+            },
+            Content::Invoice {
+                title: "Order".to_owned(),
+            },
+            Content::Story,
+            Content::Call {
+                is_video: true,
+                is_group: false,
+                is_missed: true,
+                duration: 15,
+            },
+            service(Service::GroupCreated {
+                title: "Club".to_owned(),
+            }),
+            service(Service::SupergroupCreated {
+                title: "Club".to_owned(),
+            }),
+            service(Service::TitleChanged {
+                title: "New Club".to_owned(),
+            }),
+            service(Service::PhotoChanged),
+            service(Service::PhotoDeleted),
+            service(Service::MembersAdded(vec![UserId(2), UserId(8)])),
+            service(Service::JoinedByLink),
+            service(Service::JoinedByRequest),
+            service(Service::MemberRemoved(UserId(8))),
+            service(Service::Upgraded),
+            service(Service::Pinned(MessageId(5))),
+            service(Service::ScreenshotTaken),
+            service(Service::ContactRegistered),
+            service(Service::AutoDelete { seconds: 3600 }),
+            service(Service::AutoDelete { seconds: 0 }),
+            service(Service::VideoChatStarted),
+            service(Service::VideoChatEnded { seconds: 90 }),
+            service(Service::Custom("Custom notice".to_owned())),
+            service(Service::Other),
+            Content::Unsupported,
+        ];
+        let directory = tempfile::tempdir().expect("fixture");
+        let owner = UserId(3);
+        let chat = ChatId(1);
+        let mut archive = load(directory.path(), owner).expect("archive");
+        archive.set_watching(chat, true);
+        for (index, content) in contents.iter().enumerate() {
+            let id = i64::try_from(index).expect("index") + 100;
+            let message = Message::new(
+                MessageId(id),
+                chat,
+                Sender::User(UserId(2)),
+                content.clone(),
+            );
+            archive.observe(&message, || "Ann".to_owned());
+        }
+        for (index, _) in contents.iter().enumerate() {
+            let id = MessageId(i64::try_from(index).expect("index") + 100);
+            assert!(archive.deleted(chat, &[id]));
+        }
+        assert_eq!(archive.entries(chat).count(), contents.len());
+        futures::executor::block_on(archive.write()).expect("write");
+        let reopened = load(directory.path(), owner).expect("reopen");
+        let strings = i18n::Strings::english();
+        let chats = model::chats::Chats::default();
+        let mut entries = reopened.entries(chat);
+        for content in contents.iter().rev() {
+            let entry = entries.next().expect("saved entry");
+            assert_eq!(entry.content, Snapshot::from(content));
+            assert!(!entry.describe(&strings, chats.directory()).is_empty());
+        }
+        assert!(entries.next().is_none());
+
+        let expired = service(Service::Expired(Expired::VideoNote));
+        let mut archive = load(directory.path(), owner).expect("open archive");
+        archive.set_watching(chat, true);
+        let placeholder = Message::new(
+            MessageId(999),
+            chat,
+            Sender::User(UserId(2)),
+            expired.clone(),
+        );
+        archive.observe(&placeholder, || "Ann".to_owned());
+        assert!(!archive.deleted(chat, &[placeholder.id]));
+        let described = Snapshot::from(&expired).describe(&strings, chats.directory(), "Ann");
+        assert!(!described.is_empty());
+    }
+
+    #[test]
+    fn rejected_edits_keep_the_previous_candidate() {
+        let directory = tempfile::tempdir().expect("fixture");
+        let owner = UserId(3);
+        let chat = ChatId(1);
+        let mut archive = load(directory.path(), owner).expect("archive");
+        archive.set_watching(chat, true);
+        let original = Message {
+            content: Content::Photo(Media {
+                caption: FormattedText::plain("original caption"),
+                ..Media::default()
+            }),
+            ..message(10)
+        };
+        archive.observe(&original, String::new);
+        archive.edit(chat, original.id, &text(&"x".repeat(TEXT_LIMIT + 1)));
+        archive.edit(
+            chat,
+            original.id,
+            &Content::Service(Service::Expired(Expired::Photo)),
+        );
+        archive.observe(
+            &Message {
+                content: Content::Service(Service::Expired(Expired::Photo)),
+                ..original.clone()
+            },
+            String::new,
+        );
+        archive.observe(
+            &Message {
+                is_outgoing: true,
+                ..original.clone()
+            },
+            String::new,
+        );
+        assert!(archive.deleted(chat, &[original.id]));
+        assert_eq!(
+            archive.entries(chat).next().expect("entry").content,
+            Snapshot::Photo {
+                caption: "original caption".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn caption_budget_and_entry_limit_cover_non_text_snapshots() {
+        let directory = tempfile::tempdir().expect("fixture");
+        let owner = UserId(3);
+        let chat = ChatId(1);
+        let mut archive = load(directory.path(), owner).expect("archive");
+        archive.set_watching(chat, true);
+
+        let oversized = [
+            Content::Photo(Media {
+                caption: FormattedText::plain("p".repeat(TEXT_LIMIT + 1)),
+                ..Media::default()
+            }),
+            Content::Service(Service::Custom("s".repeat(TEXT_LIMIT + 1))),
+            Content::Document {
+                name: "n".repeat(TEXT_LIMIT),
+                media: Media {
+                    caption: FormattedText::plain("caption"),
+                    ..Media::default()
+                },
+            },
+            Content::Poll(Box::new(Poll {
+                id: 1,
+                question: FormattedText::plain("q".repeat(TEXT_LIMIT + 1)),
+                options: Vec::new(),
+                total_voters: 0,
+                is_anonymous: true,
+                allows_multiple_answers: false,
+                allows_revoting: true,
+                can_see_results: true,
+                is_closed: false,
+                close_date: 0,
+                kind: PollKind::Regular,
+            })),
+        ];
+        for (index, content) in oversized.into_iter().enumerate() {
+            let item = Message::new(
+                MessageId(i64::try_from(index).expect("id") + 1),
+                chat,
+                Sender::User(UserId(2)),
+                content,
+            );
+            archive.observe(&item, String::new);
+            assert!(!archive.deleted(chat, &[item.id]));
+        }
+
+        let caption = content_photo_caption(&"c".repeat(TEXT_LIMIT));
+        for id in 100..=163 {
+            let mut item = message(id);
+            item.content = content_photo_caption(&"c".repeat(TEXT_LIMIT));
+            archive.observe(&item, String::new);
+        }
+        assert_eq!(archive.candidates.len(), TEXT_BUDGET / TEXT_LIMIT);
+        let mut newest = message(164);
+        newest.content = caption;
+        archive.observe(&newest, String::new);
+        assert_eq!(archive.candidates.len(), TEXT_BUDGET / TEXT_LIMIT);
+        assert!(archive.candidates.iter().all(|entry| entry.message > 100));
+        let ids: Vec<_> = archive
+            .candidates
+            .iter()
+            .map(|entry| MessageId(entry.message))
+            .collect();
+        assert!(archive.deleted(chat, &ids));
+        assert_eq!(archive.saved.entries.len(), TEXT_BUDGET / TEXT_LIMIT);
+
+        let before = archive.saved.entries.len();
+        let mut extra = message(165);
+        extra.content = content_photo_caption(&"d".repeat(TEXT_LIMIT));
+        archive.observe(&extra, String::new);
+        assert!(archive.deleted(chat, &[extra.id]));
+        assert_eq!(archive.saved.entries.len(), before);
+        assert!(
+            archive
+                .saved
+                .entries
+                .back()
+                .is_some_and(|entry| entry.message == 165)
+        );
+    }
+
+    fn content_photo_caption(caption: &str) -> Content {
+        Content::Photo(Media {
+            caption: FormattedText::plain(caption),
+            ..Media::default()
+        })
+    }
+
+    #[test]
+    fn poll_updates_refresh_candidates_before_deletion() {
+        let directory = tempfile::tempdir().expect("fixture");
+        let owner = UserId(3);
+        let chat = ChatId(1);
+        let mut archive = load(directory.path(), owner).expect("archive");
+        archive.set_watching(chat, true);
+        let mut updated = Poll {
+            id: 42,
+            question: FormattedText::plain("Lunch?"),
+            options: vec![
+                PollOption {
+                    index: 0,
+                    text: FormattedText::plain("Yes"),
+                    voters: 0,
+                    percentage: 0,
+                    is_chosen: false,
+                    is_being_chosen: false,
+                },
+                PollOption {
+                    index: 1,
+                    text: FormattedText::plain("No"),
+                    voters: 1,
+                    percentage: 100,
+                    is_chosen: false,
+                    is_being_chosen: false,
+                },
+            ],
+            total_voters: 1,
+            is_anonymous: true,
+            allows_multiple_answers: false,
+            allows_revoting: false,
+            can_see_results: false,
+            is_closed: false,
+            close_date: 0,
+            kind: PollKind::Regular,
+        };
+        let original = Message::new(
+            MessageId(10),
+            chat,
+            Sender::User(UserId(2)),
+            Content::Poll(Box::new(updated.clone())),
+        );
+        archive.observe(&original, String::new);
+
+        updated.is_closed = true;
+        updated.is_anonymous = false;
+        updated.total_voters = 3;
+        updated.options[0].voters = 2;
+        updated.options[0].percentage = 67;
+        updated.options[0].is_chosen = true;
+        updated.options[1].voters = 1;
+        updated.options[1].percentage = 33;
+        let mut unrelated = updated.clone();
+        unrelated.id = 43;
+        archive.observe_poll(&unrelated);
+        archive.observe_poll(&updated);
+
+        assert!(archive.deleted(chat, &[original.id]));
+        assert_eq!(
+            archive.entries(chat).next().expect("entry").content,
+            Snapshot::Poll {
+                poll: PollSnapshot::from(&updated),
+            }
+        );
+    }
+
+    #[test]
+    fn editing_to_other_content_updates_the_candidate() {
+        let directory = tempfile::tempdir().expect("fixture");
+        let owner = UserId(3);
+        let chat = ChatId(1);
+        let mut archive = load(directory.path(), owner).expect("archive");
+        archive.set_watching(chat, true);
+        let original = message(10);
+        archive.observe(&original, String::new);
+        archive.edit(chat, original.id, &content_photo_caption("edited caption"));
+        assert!(archive.deleted(chat, &[original.id]));
+        assert_eq!(
+            archive.entries(chat).next().expect("entry").content,
+            Snapshot::Photo {
+                caption: "edited caption".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_text_entries_load_and_invalid_ones_are_dropped() {
+        let directory = tempfile::tempdir().expect("fixture");
+        let owner = UserId(3);
+        let key = [7u8; 32];
+        let legacy = serde_json::json!({
+            "watched": [1],
+            "entries": [
+                {
+                    "chat": 1,
+                    "message": 10,
+                    "date": 123000,
+                    "author": "Ann",
+                    "text": "legacy fixture"
+                },
+                {
+                    "chat": 1,
+                    "message": 11,
+                    "date": 123001,
+                    "author": "Ann",
+                    "text": "x".repeat(TEXT_LIMIT + 1)
+                }
+            ]
+        });
+        let cipher = XChaCha20Poly1305::new((&key).into());
+        let nonce = [9u8; 24];
+        let mut plain = serde_json::to_vec(&legacy).expect("legacy json");
+        cipher
+            .encrypt_in_place((&nonce).into(), b"", &mut plain)
+            .expect("encrypt fixture");
+        let mut bytes = nonce.to_vec();
+        bytes.extend_from_slice(&plain);
+        std::fs::write(directory.path().join("deleted-messages-3.bin"), bytes).expect("write");
+
+        let archive = Archive::load(directory.path(), owner, &key).expect("load legacy");
+        assert!(archive.watching(ChatId(1)));
+        assert_eq!(archive.entries(ChatId(1)).count(), 1);
+        let entry = archive.entries(ChatId(1)).next().expect("entry");
+        assert_eq!(
+            entry.content,
+            Snapshot::Text {
+                text: "legacy fixture".to_owned()
+            }
+        );
+        assert_eq!(entry.date, 123000);
+        assert_eq!(entry.author, "Ann");
+        futures::executor::block_on(archive.write()).expect("rewrite");
+        let reopened = Archive::load(directory.path(), owner, &[7u8; 32]).expect("reopen");
+        assert_eq!(
+            reopened.entries(ChatId(1)).next().expect("entry").content,
+            Snapshot::Text {
+                text: "legacy fixture".to_owned()
+            }
+        );
     }
 
     #[test]

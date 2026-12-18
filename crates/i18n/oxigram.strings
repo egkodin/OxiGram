@@ -31,9 +31,12 @@
 "oxigram_deleted_messages" = "Deleted messages";
 "oxigram_deleted_enable" = "Save in this chat";
 "oxigram_deleted_disable" = "Stop saving";
-"oxigram_deleted_about" = "When enabled, this device keeps encrypted copies of incoming text that it has seen and Telegram later deletes. Copies stay here until you clear them or newer copies replace them (256 per account).";
-"oxigram_deleted_unavailable" = "The archive is unavailable in secret chats.";
+"oxigram_deleted_about" = "When enabled, this device keeps encrypted copies of incoming messages and captions of every kind, including secret chats and one-time content, that it has seen and Telegram later deletes. Media files are not stored. Copies stay here until you clear them or newer copies replace them (256 per account).";
 "oxigram_deleted_empty" = "No deleted messages saved in this chat.";
+"oxigram_deleted_pinned_message" = "{from} pinned a message";
+"oxigram_deleted_service" = "Service message";
+"oxigram_deleted_unsupported" = "Unsupported message";
+"oxigram_deleted_upgraded_group" = "Group upgraded to a supergroup";
 "oxigram_deleted_clear" = "Clear archive";
 "oxigram_deleted_clear_confirm" = "Remove all saved copies for this chat from the archive?";
 "oxigram_deleted_clearing" = "Clearing the archive…";
