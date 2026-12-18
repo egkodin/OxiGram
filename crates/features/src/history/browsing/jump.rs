@@ -10,7 +10,7 @@ use model::history::Page;
 use style::basic::ACTIVE_FADE_OUT_DURATION;
 use style::chat_helpers::HISTORY_TO_DOWN_SHOWN_AFTER;
 
-use crate::history::HistoryView;
+use crate::history::{HistoryEvent, HistoryView, Section};
 use crate::px_of;
 
 /// Where the list lands once the messages it waits for are shown.
@@ -71,6 +71,26 @@ impl HistoryView {
     }
 
     pub(crate) fn jump_to(&mut self, id: MessageId, cx: &mut Context<Self>) {
+        if self.forum.is_some() {
+            let task = crate::store::spawn(
+                self.store.read(cx).session().message_forum(self.chat, id),
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                if let Ok(Some((topic, title))) = task.await {
+                    let _ = this.update(cx, |this, cx| {
+                        cx.emit(HistoryEvent::OpenSection(Section::Forum {
+                            chat: this.chat,
+                            topic,
+                            title,
+                            target: Some(id),
+                        }));
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
         self.highlight(id, cx);
         if let Some(item_ix) = self.shown.iter().position(|message| message.id == id) {
             self.list.scroll_to(ListOffset {

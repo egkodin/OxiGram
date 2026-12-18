@@ -103,7 +103,9 @@ impl HistoryView {
     /// Takes the messages waiting to be forwarded here, if any.
     pub(in crate::history) fn take_forwarding(&mut self, cx: &mut Context<Self>) {
         let chat = self.chat;
-        if self.topic.is_some() || !self.store.read(cx).has_forwarding(chat) {
+        if !matches!(self.topic, None | Some(model::message::Topic::Forum(_)))
+            || !self.store.read(cx).has_forwarding(chat)
+        {
             return;
         }
         let Some(forwarding) = self

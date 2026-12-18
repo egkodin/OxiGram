@@ -419,11 +419,13 @@ pub(crate) fn events() -> Vec<Event> {
             status: MemberStatus::Member,
         }),
         Event::Chats(Change::Supergroup {
+            is_forum: false,
             supergroup: SupergroupId(200),
             count: 48_210,
             status: MemberStatus::Member,
         }),
         Event::Chats(Change::Supergroup {
+            is_forum: false,
             supergroup: SupergroupId(300),
             count: 9,
             status: MemberStatus::Member,

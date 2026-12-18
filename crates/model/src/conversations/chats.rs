@@ -29,6 +29,7 @@ pub enum Change {
     /// unknown) and the user's standing in it.
     Supergroup {
         supergroup: SupergroupId,
+        is_forum: bool,
         count: i32,
         status: MemberStatus,
     },
@@ -204,6 +205,7 @@ pub struct Chats {
     folders: Vec<Folder>,
     unread: HashMap<ChatList, Unread>,
     group_members: HashMap<BasicGroupId, (i32, MemberStatus)>,
+    forums: std::collections::HashSet<SupergroupId>,
     supergroup_members: HashMap<SupergroupId, (i32, MemberStatus)>,
 }
 
@@ -220,6 +222,11 @@ impl std::fmt::Debug for ChatDirectory<'_> {
 }
 
 impl<'a> ChatDirectory<'a> {
+    #[must_use]
+    pub fn is_forum(self, id: ChatId) -> bool {
+        matches!(self.chat(id).map(|chat| &chat.kind), Some(ChatKind::Supergroup {supergroup,..}) if self.source.forums.contains(supergroup))
+    }
+
     #[must_use]
     pub fn chat(self, id: ChatId) -> Option<&'a Chat> {
         self.source.chat(id)
@@ -592,9 +599,15 @@ impl Chats {
             }
             Change::Supergroup {
                 supergroup,
+                is_forum,
                 count,
                 status,
             } => {
+                if is_forum {
+                    self.forums.insert(supergroup);
+                } else {
+                    self.forums.remove(&supergroup);
+                }
                 self.supergroup_members.insert(supergroup, (count, status));
             }
             Change::Permissions { chat, permissions } => {
@@ -830,6 +843,7 @@ impl Change {
             },
             Update::Supergroup(update) => Self::Supergroup {
                 supergroup: SupergroupId(update.supergroup.id),
+                is_forum: update.supergroup.is_forum,
                 count: update.supergroup.member_count,
                 status: MemberStatus::from(*update.supergroup.status),
             },
@@ -903,6 +917,30 @@ mod tests {
             uploaded: 0,
             is_uploading: false,
             prefix: crate::file::Prefix::default(),
+        }
+    }
+
+    #[test]
+    fn a_supergroup_can_enable_and_disable_topics() {
+        let mut chats = Chats::default();
+        let supergroup = SupergroupId(5);
+        let id = ChatId(4);
+        chats.apply(Change::Chat(Box::new(Chat::new(
+            id,
+            ChatKind::Supergroup {
+                supergroup,
+                is_channel: false,
+            },
+            "test",
+        ))));
+        for is_forum in [false, true, false] {
+            chats.apply(Change::Supergroup {
+                supergroup,
+                is_forum,
+                count: 5,
+                status: MemberStatus::Member,
+            });
+            assert_eq!(chats.directory().is_forum(id), is_forum);
         }
     }
 

@@ -81,3 +81,12 @@ links it statically, as tdesktop does.
 
 Third-party crates keep their own licenses; `cargo deny check licenses` verifies
 that every dependency is compatible with GPL-3.0-or-later.
+
+## Windows video recording
+
+Windows packages include FFmpeg (<https://ffmpeg.org/>) and OpenH264
+(<https://github.com/cisco/openh264>), built from source by vcpkg with the
+features listed in `scripts/build-release.sh`. The Windows capture configuration
+uses FFmpeg's native AAC encoder and the BSD-licensed OpenH264 encoder; it does
+not enable the GPL, nonfree, or libx264 FFmpeg options. Upstream license notices
+for the bundled libraries are included in the extracted payload under `licenses/`.

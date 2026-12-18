@@ -1,5 +1,36 @@
 # Progress
 
+## Round-video review fixes (2026-12-18)
+
+- Windows capture discovers DirectShow devices and uses the FFmpeg/OpenH264 runtime packaged with the standalone application. Device enumeration and process startup run off the UI thread after the hold gesture.
+- Recorded rounds are imported through TDLib's generated-file protocol. The account-scoped source survives interrupted imports and is removed after TDLib acknowledges a complete local copy, independently of the chat window. Cancelled or rejected recordings do not keep an MP4 in the system temp directory.
+- Windows CI exercises synthetic encoding and decoding with the same vcpkg CLI as packaging. Physical camera/microphone selection and live Telegram delivery still require a device/account test.
+
+## History and playback review (2026-12-18)
+
+- History owns topic-aware read requests and child navigation. An async response from a hidden parent cannot open a section over the active chat. Both players share the playback module. Seeking clears the sample queue and tempo overlap under one lock.
+- The macOS writer preserves continuous timestamps across delayed callbacks. The native fixture checks a device clock jump and a 600 ms callback stall together.
+- On macOS arm64, 426 tests passed across media, model, features and oxigram. Both optional FFmpeg camera tests and the two native scenarios passed. Six optional benchmark and database tests were skipped. Formatting and strict Clippy passed. Cargo still flags future incompatibility in block 0.1.6.
+- deslop-please reported zero findings for the workspace and the macOS, Linux and Windows configurations without allowlist changes. Linux and Windows were not built. Hardware capture and Telegram delivery remain unverified.
+
+## Round capture startup (2026-12-18)
+
+- A device clock jump during startup reached the duration-limit branch before both tracks had arrived. The macOS helper now starts on a real video frame, measures the limit with the host clock and rebases discontinuous presentation times for each track. Brief audio backpressure no longer aborts capture.
+- The previous helper failed the synthetic clock-jump case. Both normal and discontinuous inputs passed `bash scripts/test-round-macos.sh` after the change. The two-second clips retained 60 video frames, AAC and aligned timelines. Swift compiled with warnings treated as errors. Verified the separate local app signature and version. Physical capture and sending remain untested.
+
+## Round recording and playback follow-up (2026-12-18)
+
+- The previous macOS capture produced discontinuous audio timestamps. A native helper now uses one capture session for audio and video and forwards the source timestamps to AVAssetWriter. The encoder can prepare during the hold gesture. Opening the devices requires a second, explicit signal from the client.
+- Preview frames use a single replaceable slot. The circular view scales to 84% of the smaller chat dimension, capped at 384 logical pixels. The timer excludes camera warmup. During playback, linked rounds follow the played audio position and allow trailing audio to finish.
+- Offline macOS checks cover synthetic native video and audio, preview geometry, the FFmpeg fallback and audio clock handoff. Hardware startup, lip sync on a live recording and Telegram delivery require a device check.
+
+## Voice tempo, video notes and forum navigation (2026-12-18)
+
+- Both predecoded voices and streamed audio use waveform similarity overlap-add with a separate source clock. Offline tests measure frequency and elapsed source frames across block boundaries.
+- The recording button switches between microphone and camera on click. Hold to capture through the macOS AVFoundation helper or a local FFmpeg process on Linux and Windows. It produces a mirrored preview and a masked square MP4 for TDLib. See [video messages](docs/build.md#video-messages) for permissions and temporary file handling.
+- Supergroup forum metadata opens a paginated topic list. Forum IDs survive message conversion and drive history, read source, forwarding and sends. Returning refreshes topic counts. Live list reordering and per-topic draft restoration remain open.
+- macOS arm64 checks used Rust 1.99.1, system FFmpeg and the local 0.1.9 bundle's TDLib 1.8.69 (same repository pin). Built the runtime-shaders development client and verified its version and local bundle signature. Checked model, media and features dependencies manually because deslop-please was unavailable. Camera hardware, live Telegram, Windows and Linux remain unverified.
+
 ## Deleted messages for every content type (2026-12-16)
 
 - Local deleted-message copies now cover every `Content` type with bounded

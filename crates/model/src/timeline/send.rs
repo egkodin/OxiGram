@@ -92,6 +92,9 @@ impl Schedule {
 impl Topic {
     pub(crate) fn to_td(self) -> MessageTopic {
         match self {
+            Self::Forum(forum_topic_id) => {
+                MessageTopic::Forum(td_api::types::MessageTopicForum { forum_topic_id })
+            }
             Self::Thread(message) => MessageTopic::Thread(MessageTopicThread {
                 message_thread_id: message.0,
             }),

@@ -99,6 +99,7 @@ impl Schedule {
 /// A part of a chat with a history of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Topic {
+    Forum(i32),
     /// Replies to the message: a channel post's comments in its
     /// discussion group, or a reply thread in a group.
     Thread(MessageId),
@@ -147,8 +148,8 @@ impl Topic {
             MessageTopic::SavedMessages(saved) => {
                 Some(Self::Saved(SavedTopicId(saved.saved_messages_topic_id)))
             }
-            // shortcut: forum topics and channel direct messages are not told apart; with forums (M6).
-            MessageTopic::Forum(_) | MessageTopic::DirectMessages(_) => None,
+            MessageTopic::Forum(info) => Some(Self::Forum(info.forum_topic_id)),
+            MessageTopic::DirectMessages(_) => None,
         }
     }
 }
@@ -798,5 +799,16 @@ mod tests {
         assert_eq!(waveform("HwQ="), [31, 0, 1]);
         assert!(waveform("not base64!").is_empty());
         assert!(waveform("").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod forum_tests {
+    use super::*;
+    #[test]
+    fn forum_topic_survives_receive_and_send() {
+        let topic = Topic::Forum(42);
+        assert!(matches!(topic.to_td(), MessageTopic::Forum(value) if value.forum_topic_id == 42));
+        assert_eq!(Topic::from_td(topic.to_td()), Some(topic));
     }
 }

@@ -144,7 +144,24 @@ swscale to BGRA no larger than the size they show at, and hands them over
 through a two-frame bounded channel, so a video holds the frame on screen
 and two ahead. Seeks go to the keyframe before and skip to the target.
 
-Sound (`media/src/audio.rs`, 2026-11-03): music and a video's track decode
+Sound (`media/src/playback/audio.rs`, 2026-11-03): music and a video's track decode
 through FFmpeg on a thread of their own and swresample to the default
 output's rate and channels as packed f32, through cpal like the voice
 player. Voice messages still decode whole with libopus.
+
+## Video note capture on macOS (2026-12-18)
+
+The macOS build compiles a small Swift helper using the system AVFoundation,
+Core Image and Accelerate frameworks. It records both devices in one session
+to preserve sample timestamps and sends mirrored BGRA previews to the existing
+Rust reader. The executable boundary keeps capture independent of the UI
+and permits cancellation by closing the process. The application and release
+bundles must include and sign the helper. Linux and Windows retain FFmpeg
+capture. Voice recording and media decoding keep their existing dependencies.
+
+On Windows the standalone installer payload ships the vcpkg-built FFmpeg CLI
+alongside its matching DLLs, including OpenH264. Recordings use DirectShow's
+first reported video/audio devices unless the user selects an explicit pair.
+A hardware-independent Windows CI check exercises device support, H.264/AAC
+encoding and decoding before packaging. The Windows capture runtime is separate
+from the Linux FFmpeg override and the native macOS helper.

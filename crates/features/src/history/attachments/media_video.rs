@@ -140,7 +140,7 @@ impl VideoPlayback {
     /// Starts `file` at `start`, playing, in frames no bigger than `size`;
     /// with its sound unless it loops, as muted GIFs and stickers do. A file
     /// still downloading streams: its clock holds while the data is late.
-    // shortcut: sound and frames keep separate clocks, started together; tdesktop syncs video to the audio clock. Upgrade if long videos drift.
+    // Linked rounds follow the sound device. Silent videos use the wall clock.
     pub(in crate::history) fn new(
         file: &Playable,
         start: Duration,
@@ -453,6 +453,14 @@ impl VideoPlayback {
             return;
         };
         self.received = decoder.received();
+        // Keep the frame deadline and progress bar on the same timeline
+        // as the played samples, including device startup and underruns.
+        if self.link.is_some()
+            && self.is_playing()
+            && let Some(at) = self.sound.as_ref().and_then(AudioPlayer::sync_position)
+        {
+            self.clock = Clock::start(at, self.speed);
+        }
         let now = self.clock.now();
         let mut due = None;
         loop {
@@ -487,6 +495,14 @@ impl VideoPlayback {
         }
         self.hold_while_waiting();
         if self.is_ended && self.pending.is_none() && self.is_playing() {
+            if self.link.is_some()
+                && !self.has_failed
+                && self.sound.as_ref().is_some_and(|s| !s.is_finished())
+            {
+                // A video frame marks its start. The last audio samples
+                // still have to play after the last frame is displayed.
+                return;
+            }
             if self.ending.restarts(self.has_failed) {
                 self.seek(Duration::ZERO);
             } else {
@@ -507,7 +523,7 @@ impl VideoPlayback {
         }
         let image = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
         if let Some(old) = self.shown.replace(image) {
-            cx.default_global::<Retired>().0.push(old);
+            retire(old, cx);
         }
     }
 
@@ -652,6 +668,10 @@ pub(crate) fn release_window_cache(cx: &mut App) {
     if cx.has_global::<Retired>() {
         drop(cx.remove_global::<Retired>());
     }
+}
+
+pub(in crate::history) fn retire(image: Arc<RenderImage>, cx: &mut App) {
+    cx.default_global::<Retired>().0.push(image);
 }
 
 pub(in crate::history) fn drop_retired(window: &mut Window, cx: &mut App) {

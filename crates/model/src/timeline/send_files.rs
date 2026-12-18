@@ -231,6 +231,41 @@ pub struct VoiceNote {
 }
 
 impl Session {
+    /// Imports a square MP4 into TDLib's managed file cache. A local
+    /// sendMessage reply is not confirmation that TDLib has read the source.
+    pub async fn send_round(
+        &self,
+        key: Key,
+        reply_to: Option<MessageId>,
+        path: &std::path::Path,
+        duration: std::time::Duration,
+    ) -> std::io::Result<()> {
+        let outbox = self.rounds.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        let staged = outbox.stage(path)?;
+        let content =
+            InputMessageContent::InputMessageVideoNote(td_api::types::InputMessageVideoNote {
+                video_note: Box::new(td_api::types::InputVideoNote {
+                    video_note: Box::new(staged.input()),
+                    thumbnail: None,
+                    duration: duration.as_secs().clamp(1, 60) as i32,
+                    length: 384,
+                }),
+                self_destruct_type: None,
+            });
+        let result = self
+            .send_recording(key, reply_to, content, SendOptions::default())
+            .await;
+        // A rejected request cannot need the source. If the connection closed
+        // before answering, TDLib may have queued the message for restart.
+        if result
+            .as_ref()
+            .is_err_and(RequestError::definitely_rejected)
+        {
+            staged.discard();
+        }
+        result.map_err(std::io::Error::other)
+    }
+
     /// Sends `voice` to `chat` or its topic, replying to `reply_to`.
     pub fn send_voice(
         &self,
@@ -252,6 +287,17 @@ impl Session {
             caption: None,
             self_destruct_type: None,
         });
+        self.send_recording(Key { chat, topic }, reply_to, content, options)
+    }
+
+    fn send_recording(
+        &self,
+        key: Key,
+        reply_to: Option<MessageId>,
+        content: InputMessageContent,
+        options: SendOptions,
+    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+        let Key { chat, topic } = key;
         let request = self.client().request(&SendMessage {
             chat_id: chat.0,
             topic_id: topic.map(|topic| Box::new(topic.to_td())),

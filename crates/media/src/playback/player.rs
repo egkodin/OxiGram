@@ -3,7 +3,7 @@
 //! position.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait as _, StreamTrait as _};
@@ -19,15 +19,13 @@ const ONE: u64 = 1 << 32;
 struct Shared {
     samples: Arc<Box<[i16]>>,
     position: AtomicU64,
-    /// Source samples per output frame, speed included.
-    step: AtomicU64,
+    speed: AtomicU32,
     is_paused: AtomicBool,
 }
 
 pub struct Player {
     shared: Arc<Shared>,
-    /// Source samples per output frame at normal speed.
-    base_step: f64,
+
     _stream: cpal::Stream,
 }
 
@@ -49,17 +47,22 @@ fn fixed(value: f64) -> u64 {
     (value * ONE as f64) as u64
 }
 
-/// Writes `output` (interleaved, `channels` per frame) from `samples` at
-/// `position`, moving it by `step` a frame; silence past the end.
+fn interpolated(samples: &[i16], position: u64) -> f32 {
+    let index = (position >> 32) as usize;
+    let Some(&sample) = samples.get(index) else {
+        return 0.;
+    };
+    #[expect(clippy::cast_precision_loss, reason = "a 32-bit fraction")]
+    let fraction = (position & (ONE - 1)) as f32 / ONE as f32;
+    let next = samples.get(index + 1).copied().unwrap_or_default();
+    (f32::from(sample) * (1. - fraction) + f32::from(next) * fraction) / 32768.
+}
+
+/// Convert the source sample rate to the device rate independently of tempo.
 fn fill(output: &mut [f32], channels: usize, samples: &[i16], position: &mut u64, step: u64) {
     for frame in output.chunks_exact_mut(channels.max(1)) {
-        let index = usize::try_from(*position >> 32).unwrap_or(usize::MAX);
-        #[expect(clippy::cast_precision_loss, reason = "a 32-bit fraction")]
-        let fraction = (*position & (ONE - 1)) as f32 / ONE as f32;
-        let at = |index: usize| samples.get(index).map_or(0.0, |&s| f32::from(s) / 32768.0);
-        let value = at(index) * (1.0 - fraction) + at(index + 1) * fraction;
-        frame.fill(value);
-        if index < samples.len() {
+        frame.fill(interpolated(samples, *position));
+        if (*position >> 32) < samples.len() as u64 {
             *position += step;
         }
     }
@@ -67,7 +70,6 @@ fn fill(output: &mut [f32], channels: usize, samples: &[i16], position: &mut u64
 
 impl Player {
     /// Starts playing `decoded` from its start.
-    // shortcut: speed resamples, so the pitch moves with it; tdesktop keeps the pitch (row 302).
     ///
     /// # Errors
     ///
@@ -77,18 +79,16 @@ impl Player {
             crate::devices::device(crate::devices::Direction::Output).ok_or(PlayError::NoDevice)?;
         let supported = device.default_output_config()?;
         let config = supported.config();
-        let base_step = f64::from(RATE) / f64::from(config.sample_rate);
         let shared = Arc::new(Shared {
             samples: Arc::clone(&decoded.samples),
             position: AtomicU64::new(0),
-            step: AtomicU64::new(fixed(base_step)),
+            speed: AtomicU32::new(1.0_f32.to_bits()),
             is_paused: AtomicBool::new(false),
         });
         let stream = build_stream(&device, &config, supported.sample_format(), &shared)?;
         stream.play()?;
         Ok(Self {
             shared,
-            base_step,
             _stream: stream,
         })
     }
@@ -148,8 +148,10 @@ impl Player {
 
     /// Plays `speed` times as fast (tdesktop offers 0.5 to 2).
     pub fn set_speed(&self, speed: f32) {
-        let step = fixed(self.base_step * f64::from(speed.clamp(MIN_SPEED, MAX_SPEED)));
-        self.shared.step.store(step, Ordering::Relaxed);
+        self.shared.speed.store(
+            speed.clamp(MIN_SPEED, MAX_SPEED).to_bits(),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -161,13 +163,29 @@ fn build_stream(
 ) -> Result<cpal::Stream, PlayError> {
     let channels = usize::from(config.channels.max(1));
     let shared = Arc::clone(shared);
+    let step = fixed(f64::from(RATE) / f64::from(config.sample_rate));
+    let mut tempo = super::tempo::Tempo::new(config.sample_rate, channels);
+    let mut expected = 0;
     let render = move |data: &mut [f32]| {
         data.fill(0.0);
         if !shared.is_paused.load(Ordering::Relaxed) {
             let start = shared.position.load(Ordering::Relaxed);
-            let step = shared.step.load(Ordering::Relaxed);
+            let speed = f32::from_bits(shared.speed.load(Ordering::Relaxed));
+            if start != expected || speed == 1.0 {
+                tempo.reset();
+            }
             let mut position = start;
-            fill(data, channels, &shared.samples, &mut position, step);
+            if speed == 1.0 {
+                fill(data, channels, &shared.samples, &mut position, step);
+            } else {
+                let end = (shared.samples.len() as u64) << 32;
+                let available = end.saturating_sub(start).div_ceil(step) as usize;
+                let frames = tempo.render(data, available, speed, |i, _| {
+                    interpolated(&shared.samples, start + i as u64 * step)
+                });
+                position += frames as u64 * step;
+            }
+            expected = position;
             // A seek while filling wins over the advanced position.
             let _ = shared.position.compare_exchange(
                 start,
