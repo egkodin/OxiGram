@@ -141,6 +141,15 @@ fn pump(
                 if failed {
                     continue;
                 }
+                if let Event::GenerateRound(generation) = event {
+                    let session = session.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            session.generate_round(generation).await;
+                        })
+                        .detach();
+                    continue;
+                }
                 if !configured && matches!(event, Event::Auth(auth::State::WaitParameters)) {
                     let parameters = (*client.parameters).clone();
                     let opening = session.clone();
@@ -206,6 +215,12 @@ fn pump(
                         .expect("32 bytes fit HKDF");
                     let directory = paths::account_dir(&client.connection.data, client.id.0);
                     Store::load_deleted_archive(&client.store, directory, *owner, key, cx).await;
+                }
+                if matches!(event, Event::Auth(auth::State::LoggingOut)) {
+                    let closing = session.clone();
+                    cx.background_executor()
+                        .spawn(async move { closing.discard_rounds_on_logout() })
+                        .await;
                 }
                 was_signed_in |= matches!(event, Event::Auth(auth::State::Ready));
                 cx.update(|cx| {
@@ -300,7 +315,11 @@ fn closed(client: &Rc<Client>, was_signed_in: bool, cx: &mut App) {
 }
 
 fn session(parameters: &Parameters, client: tg::Client) -> Session {
-    Session::new(client).with_views(parameters.views)
+    Session::new(client)
+        .with_views(parameters.views)
+        .with_round_outbox(
+            std::path::Path::new(&parameters.database_directory).with_file_name("round-outbox"),
+        )
 }
 
 fn restart(client: &Rc<Client>, cx: &mut App) {

@@ -1,5 +1,11 @@
 # Progress
 
+## Round-video review fixes (2026-12-18)
+
+- Windows capture discovers DirectShow devices and uses the FFmpeg/OpenH264 runtime packaged with the standalone application. Device enumeration and process startup run off the UI thread after the hold gesture.
+- Recorded rounds are imported through TDLib's generated-file protocol. The account-scoped source survives interrupted imports and is removed after TDLib acknowledges a complete local copy, independently of the chat window. Cancelled or rejected recordings do not keep an MP4 in the system temp directory.
+- Windows CI exercises synthetic encoding and decoding with the same vcpkg CLI as packaging. Physical camera/microphone selection and live Telegram delivery still require a device/account test.
+
 ## History and playback review (2026-12-18)
 
 - History owns topic-aware read requests and child navigation. An async response from a hidden parent cannot open a section over the active chat. Both players share the playback module. Seeking clears the sample queue and tempo overlap under one lock.

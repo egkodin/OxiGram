@@ -158,3 +158,10 @@ Rust reader. The executable boundary keeps capture independent of the UI
 and permits cancellation by closing the process. The application and release
 bundles must include and sign the helper. Linux and Windows retain FFmpeg
 capture. Voice recording and media decoding keep their existing dependencies.
+
+On Windows the standalone installer payload ships the vcpkg-built FFmpeg CLI
+alongside its matching DLLs, including OpenH264. Recordings use DirectShow's
+first reported video/audio devices unless the user selects an explicit pair.
+A hardware-independent Windows CI check exercises device support, H.264/AAC
+encoding and decoding before packaging. The Windows capture runtime is separate
+from the Linux FFmpeg override and the native macOS helper.

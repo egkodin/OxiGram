@@ -3778,6 +3778,7 @@ dependencies = [
  "futures",
  "serde_json",
  "td-api",
+ "tempfile",
  "tg",
  "thiserror 2.0.21",
  "tracing",

@@ -82,10 +82,16 @@ PLIST
         cp "$build_dir/oxigram.exe" "$build_dir/oxigram-proxy.exe" "$build_dir/"*.dll "$stage/"
         triplet="${VCPKG_ROOT:?VCPKG_ROOT must point to vcpkg}/installed/x64-windows"
         cp "$triplet/bin/"*.dll "$stage/"
+        cp "$triplet/tools/ffmpeg/ffmpeg.exe" "$stage/ffmpeg.exe"
+        # Run next to the exact DLLs the standalone launcher will extract.
+        bash scripts/check-windows-round.sh "$stage/ffmpeg.exe" packaged
         mkdir -p "$stage/licenses"
         for copyright in "$triplet/share/"*/copyright; do
             library="$(basename "$(dirname "$copyright")")"
             cp "$copyright" "$stage/licenses/$library.txt"
+            if [[ -f "${copyright%/*}/vcpkg.spdx.json" ]]; then
+                cp "${copyright%/*}/vcpkg.spdx.json" "$stage/licenses/$library.spdx.json"
+            fi
         done
         write_update_marker "$stage" OxiGram.package
         payload_root=OxiGram

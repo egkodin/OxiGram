@@ -222,7 +222,14 @@ impl HistoryView {
         let start = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let pending = match camera {
-                Some(task) => Some(task.await),
+                Some(task) => {
+                    let prepared = task.await;
+                    Some(
+                        cx.background_executor()
+                            .spawn(async move { prepared.begin() })
+                            .await,
+                    )
+                }
                 None => None,
             };
             // The view is gone once its chat closed.
@@ -235,14 +242,18 @@ impl HistoryView {
         cx.notify();
     }
 
-    fn start_recording(&mut self, pending: Option<camera::Pending>, cx: &mut Context<Self>) {
+    fn start_recording(
+        &mut self,
+        pending: Option<std::io::Result<camera::Camera>>,
+        cx: &mut Context<Self>,
+    ) {
         let Voice::Pressing { moved, .. } = &self.voice else {
             return;
         };
         let moved = *moved;
         let source = cx.default_global::<VoiceSource>().0.clone();
         let started = if let Some(camera) = pending {
-            camera.begin().map(Capture::Round)
+            camera.map(Capture::Round)
         } else {
             voice_path()
                 .and_then(|path| {
@@ -401,32 +412,16 @@ impl HistoryView {
     fn finish_round(&mut self, camera: camera::Camera, cx: &mut Context<Self>) {
         let key = self.key();
         let reply = self.take_reply();
-        let written = cx
-            .background_executor()
-            .spawn(async move { camera.finish() });
+        let session = self.store.read(cx).session().clone();
+        let sending = cx.background_executor().spawn(async move {
+            let (directory, duration) = camera.finish()?;
+            session
+                .send_round(key, reply, &directory.path().join("round.mp4"), duration)
+                .await
+        });
+        self.scroll_down(cx);
         cx.spawn(async move |this, cx| {
-            let Ok((directory, duration)) = written.await else {
-                let _ = this.update(cx, |this, cx| {
-                    this.voice_toast(key::lng_record_video_problem, cx)
-                });
-                return;
-            };
-            let Ok(task) = this.update(cx, |this, cx| {
-                let request = this.store.read(cx).session().send_round(
-                    key,
-                    reply,
-                    &directory.path().join("round.mp4"),
-                    duration,
-                );
-                this.scroll_down(cx);
-                spawn(request, cx)
-            }) else {
-                return;
-            };
-            if task.await.is_ok() {
-                // TDLib acknowledges a pending message before reading the whole local file.
-                let _ = directory.keep();
-            } else {
+            if sending.await.is_err() {
                 let _ = this.update(cx, |this, cx| {
                     this.voice_toast(key::lng_record_video_problem, cx)
                 });

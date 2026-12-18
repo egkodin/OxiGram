@@ -2,4 +2,5 @@
 
 pub mod downloads;
 pub mod file;
+pub mod rounds;
 pub mod storage;

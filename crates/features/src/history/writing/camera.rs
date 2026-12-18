@@ -7,6 +7,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(any(windows, test))]
+mod dshow;
+
 pub(super) const LIMIT: Duration = Duration::from_secs(60);
 
 // TDLib requires the encoded MP4 itself to contain no picture outside the
@@ -35,6 +38,15 @@ fn executable() -> io::Result<PathBuf> {
         }
         return Err(io::ErrorKind::NotFound.into());
     }
+    #[cfg(windows)]
+    {
+        let sibling = std::env::current_exe()?.with_file_name("ffmpeg.exe");
+        sibling
+            .is_file()
+            .then_some(sibling)
+            .ok_or(io::ErrorKind::NotFound.into())
+    }
+    #[cfg(not(windows))]
     [
         "/opt/homebrew/bin/ffmpeg",
         "/usr/local/bin/ffmpeg",
@@ -44,6 +56,21 @@ fn executable() -> io::Result<PathBuf> {
     .map(PathBuf::from)
     .find(|p| p.is_file())
     .ok_or(io::ErrorKind::NotFound.into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn capture_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command
+        .env_remove("OXIGRAM_API_ID")
+        .env_remove("OXIGRAM_API_HASH")
+        .env_remove("FFREPORT");
+    command
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -59,14 +86,53 @@ fn inputs(command: &mut Command) -> io::Result<()> {
             "-i",
             "default",
         ]);
-    } else if cfg!(windows) {
-        let device =
-            std::env::var("OXIGRAM_DSHOW_INPUT").map_err(|_| io::ErrorKind::InvalidInput)?;
-        command.args(["-f", "dshow", "-i", &device]);
     } else {
+        #[cfg(windows)]
+        {
+            let device = match std::env::var_os("OXIGRAM_DSHOW_INPUT") {
+                Some(device) => device,
+                None => {
+                    let devices = capture_command(command.get_program())
+                        .args([
+                            "-hide_banner",
+                            "-list_devices",
+                            "true",
+                            "-f",
+                            "dshow",
+                            "-i",
+                            "dummy",
+                        ])
+                        .stdin(Stdio::null())
+                        .output()?;
+                    // DirectShow returns a nonzero status even for a successful listing.
+                    dshow::input(&String::from_utf8_lossy(&devices.stderr))
+                        .ok_or(io::ErrorKind::NotFound)?
+                        .into()
+                }
+            };
+            command.args(["-f", "dshow", "-i"]).arg(device);
+        }
+        #[cfg(not(windows))]
         return Err(io::ErrorKind::Unsupported.into());
     }
     Ok(())
+}
+
+fn encoder() -> &'static [&'static str] {
+    if cfg!(windows) && std::env::var_os("OXIGRAM_FFMPEG_BIN").is_none() {
+        &["-c:v", "libopenh264", "-b:v", "650k"]
+    } else {
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-tune",
+            "zerolatency",
+            "-crf",
+            "23",
+        ]
+    }
 }
 
 /// Prepare the native encoder while the button is down. Clicking to
@@ -107,7 +173,7 @@ impl Pending {
 impl Camera {
     #[cfg(not(target_os = "macos"))]
     pub(super) fn start() -> io::Result<Self> {
-        let mut command = Command::new(executable()?);
+        let mut command = capture_command(executable()?);
         inputs(&mut command)?;
         let audio = if cfg!(target_os = "linux") {
             "1:a:0"
@@ -140,18 +206,13 @@ impl Camera {
                     "60",
                     "-vf",
                     ROUND_FILTER,
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-tune",
-                    "zerolatency",
+                ])
+                .args(encoder())
+                .args([
                     "-af",
                     "aresample=async=1:first_pts=0",
                     "-pix_fmt",
                     "yuv420p",
-                    "-crf",
-                    "23",
                     "-c:a",
                     "aac",
                     "-ac",

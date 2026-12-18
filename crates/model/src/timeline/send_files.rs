@@ -231,27 +231,39 @@ pub struct VoiceNote {
 }
 
 impl Session {
-    /// Sends a square MP4 as a round video message, preserving topic and reply.
-    pub fn send_round(
+    /// Imports a square MP4 into TDLib's managed file cache. A local
+    /// sendMessage reply is not confirmation that TDLib has read the source.
+    pub async fn send_round(
         &self,
         key: Key,
         reply_to: Option<MessageId>,
         path: &std::path::Path,
         duration: std::time::Duration,
-    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+    ) -> std::io::Result<()> {
+        let outbox = self.rounds.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        let staged = outbox.stage(path)?;
         let content =
             InputMessageContent::InputMessageVideoNote(td_api::types::InputMessageVideoNote {
                 video_note: Box::new(td_api::types::InputVideoNote {
-                    video_note: Box::new(InputFile::Local(InputFileLocal {
-                        path: path.to_string_lossy().into_owned(),
-                    })),
+                    video_note: Box::new(staged.input()),
                     thumbnail: None,
                     duration: duration.as_secs().clamp(1, 60) as i32,
                     length: 384,
                 }),
                 self_destruct_type: None,
             });
-        self.send_recording(key, reply_to, content, SendOptions::default())
+        let result = self
+            .send_recording(key, reply_to, content, SendOptions::default())
+            .await;
+        // A rejected request cannot need the source. If the connection closed
+        // before answering, TDLib may have queued the message for restart.
+        if result
+            .as_ref()
+            .is_err_and(RequestError::definitely_rejected)
+        {
+            staged.discard();
+        }
+        result.map_err(std::io::Error::other)
     }
 
     /// Sends `voice` to `chat` or its topic, replying to `reply_to`.
