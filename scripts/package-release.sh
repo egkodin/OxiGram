@@ -39,6 +39,7 @@ case "$(uname -s)" in
         mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
         cp "$build_dir/oxigram" "$app/Contents/MacOS/OxiGram"
         cp "$build_dir/oxigram-proxy" "$app/Contents/MacOS/oxigram-proxy"
+        cp "$build_dir/oxigram-camera" "$app/Contents/MacOS/oxigram-camera"
         cp resources/OxiGram.icns "$app/Contents/Resources/OxiGram.icns"
         mv "$stage/LICENSE" "$stage/NOTICE.md" "$app/Contents/Resources/"
         dylib="libtdjson.$tdlib_version.dylib"
@@ -55,6 +56,7 @@ case "$(uname -s)" in
 <key>CFBundleShortVersionString</key><string>$bundle_version</string>
 <key>CFBundleVersion</key><string>$bundle_version</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCameraUsageDescription</key><string>OxiGram uses the camera to record video messages.</string>
 <key>NSMicrophoneUsageDescription</key><string>OxiGram uses the microphone to record voice messages.</string>
 </dict></plist>
 PLIST
@@ -62,6 +64,7 @@ PLIST
         plutil -lint "$app/Contents/Info.plist"
         codesign --force --sign - "$app/Contents/MacOS/$dylib"
         codesign --force --sign - "$app/Contents/MacOS/oxigram-proxy"
+        codesign --force --sign - "$app/Contents/MacOS/oxigram-camera"
         codesign --force --sign - "$app"
         codesign --verify --deep --strict "$app"
         payload_root=OxiGram.app

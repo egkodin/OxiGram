@@ -3,6 +3,7 @@
 pub(super) mod calendar;
 pub(super) mod chat_search;
 pub(super) mod dates;
+pub(super) mod forum;
 pub(super) mod gestures;
 pub(super) mod jump;
 pub(super) mod pinned;

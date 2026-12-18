@@ -36,6 +36,7 @@ use style::history_view_voice_record_bar::{
 use style::typography::Font;
 use ui::{color, font, font_height, icon_size};
 
+use super::camera;
 use crate::history::HistoryView;
 use crate::lang::tr;
 use crate::px_of;
@@ -88,8 +89,13 @@ pub fn preset_voice_samples(rate: u32, samples: std::sync::Arc<[f32]>, cx: &mut 
     cx.set_global(VoiceSource(media::Source::Samples { rate, samples }));
 }
 
+enum Capture {
+    Voice(media::Recorder),
+    Round(camera::Camera),
+}
+
 pub(in crate::history) struct Recording {
-    recorder: media::Recorder,
+    recorder: Capture,
     duration: Duration,
     /// The shown level, 0 to 1, following the microphone's.
     level: f32,
@@ -107,7 +113,10 @@ impl Recording {
 
     /// Reads the microphone for a frame.
     fn tick(&mut self) {
-        let progress = self.recorder.progress();
+        let Capture::Voice(recorder) = &self.recorder else {
+            return;
+        };
+        let progress = recorder.progress();
         self.duration = progress.duration;
         let now = Instant::now();
         let step = (now - self.frame).as_secs_f32() / LEVEL_DURATION;
@@ -206,10 +215,18 @@ impl HistoryView {
             return;
         }
         let delay = Duration::from_millis(UNIVERSAL_DURATION.unsigned_abs().into());
+        let camera = self.video_mode.then(|| {
+            cx.background_executor()
+                .spawn(async { camera::Pending::prepare() })
+        });
         let start = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
+            let pending = match camera {
+                Some(task) => Some(task.await),
+                None => None,
+            };
             // The view is gone once its chat closed.
-            let _ = this.update(cx, |this, cx| this.start_recording(cx));
+            let _ = this.update(cx, |this, cx| this.start_recording(pending, cx));
         });
         self.voice = Voice::Pressing {
             _start: start,
@@ -218,14 +235,21 @@ impl HistoryView {
         cx.notify();
     }
 
-    fn start_recording(&mut self, cx: &mut Context<Self>) {
+    fn start_recording(&mut self, pending: Option<camera::Pending>, cx: &mut Context<Self>) {
         let Voice::Pressing { moved, .. } = &self.voice else {
             return;
         };
         let moved = *moved;
         let source = cx.default_global::<VoiceSource>().0.clone();
-        let started = voice_path()
-            .and_then(|path| media::Recorder::start(&source, path).map_err(std::io::Error::other));
+        let started = if let Some(camera) = pending {
+            camera.begin().map(Capture::Round)
+        } else {
+            voice_path()
+                .and_then(|path| {
+                    media::Recorder::start(&source, path).map_err(std::io::Error::other)
+                })
+                .map(Capture::Voice)
+        };
         match started {
             Ok(recorder) => {
                 let now = Instant::now();
@@ -243,9 +267,16 @@ impl HistoryView {
                 }
             }
             Err(error) => {
-                tracing::warn!(%error, "voice recording did not start");
+                tracing::warn!(kind=?error.kind(), "recording did not start");
                 self.voice = Voice::Idle;
-                self.voice_toast(key::lng_record_audio_problem, cx);
+                self.voice_toast(
+                    if self.video_mode {
+                        key::lng_record_video_problem
+                    } else {
+                        key::lng_record_audio_problem
+                    },
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -290,9 +321,16 @@ impl HistoryView {
         match &self.voice {
             Voice::Idle => {}
             Voice::Pressing { .. } => {
-                // A click: tdesktop shows how to record instead.
+                self.video_mode = !self.video_mode;
                 self.voice = Voice::Idle;
-                self.voice_toast(key::lng_record_hold_tip, cx);
+                self.voice_toast(
+                    if self.video_mode {
+                        key::lng_record_video_tip
+                    } else {
+                        key::lng_record_voice_tip
+                    },
+                    cx,
+                );
                 cx.notify();
             }
             Voice::Recording(recording) if recording.is_locked() => {}
@@ -308,12 +346,18 @@ impl HistoryView {
         let Voice::Recording(recording) = std::mem::take(&mut self.voice) else {
             return;
         };
+        self.clear_camera_preview(cx);
         cx.notify();
         if !send {
-            recording.recorder.cancel();
             return;
         }
-        let stopping = recording.recorder.stop();
+        let stopping = match recording.recorder {
+            Capture::Voice(recorder) => recorder.stop(),
+            Capture::Round(camera) => {
+                self.finish_round(camera, cx);
+                return;
+            }
+        };
         let reply = self.take_reply();
         let (chat, topic) = (self.chat, self.topic);
         let written = cx
@@ -349,6 +393,43 @@ impl HistoryView {
             };
             if let Err(error) = task.await {
                 tracing::warn!(%error, "sending the voice message failed");
+            }
+        })
+        .detach();
+    }
+
+    fn finish_round(&mut self, camera: camera::Camera, cx: &mut Context<Self>) {
+        let key = self.key();
+        let reply = self.take_reply();
+        let written = cx
+            .background_executor()
+            .spawn(async move { camera.finish() });
+        cx.spawn(async move |this, cx| {
+            let Ok((directory, duration)) = written.await else {
+                let _ = this.update(cx, |this, cx| {
+                    this.voice_toast(key::lng_record_video_problem, cx)
+                });
+                return;
+            };
+            let Ok(task) = this.update(cx, |this, cx| {
+                let request = this.store.read(cx).session().send_round(
+                    key,
+                    reply,
+                    &directory.path().join("round.mp4"),
+                    duration,
+                );
+                this.scroll_down(cx);
+                spawn(request, cx)
+            }) else {
+                return;
+            };
+            if task.await.is_ok() {
+                // TDLib acknowledges a pending message before reading the whole local file.
+                let _ = directory.keep();
+            } else {
+                let _ = this.update(cx, |this, cx| {
+                    this.voice_toast(key::lng_record_video_problem, cx)
+                });
             }
         })
         .detach();
@@ -450,6 +531,12 @@ impl HistoryView {
         )
     }
 
+    pub(in crate::history) fn clear_camera_preview(&mut self, cx: &mut App) {
+        if let Some(frame) = self.camera_preview.take() {
+            crate::history::media_video::retire(frame, cx);
+        }
+    }
+
     /// Over the view while the button is held: the round button and the
     /// lock above it, and what follows the pointer anywhere in the window.
     /// Reads the microphone for this frame, before anything shows it.
@@ -459,13 +546,83 @@ impl HistoryView {
         };
         recording.tick();
         window.request_animation_frame();
-        if recording.duration >= MAX_DURATION {
-            let send = recording.is_in_field;
+        let limit = match &mut recording.recorder {
+            Capture::Voice(_) => MAX_DURATION,
+            Capture::Round(camera) => {
+                if camera.failed()
+                    || (self.camera_preview.is_none()
+                        && recording.started.elapsed() > Duration::from_secs(20))
+                {
+                    self.voice = Voice::Idle;
+                    self.clear_camera_preview(cx);
+                    self.voice_toast(key::lng_record_video_problem, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(frame) = camera.take_frame() {
+                    if self.camera_preview.is_none() {
+                        recording.started = Instant::now();
+                    }
+                    let image =
+                        std::sync::Arc::new(gpui::RenderImage::new([image::Frame::new(frame)]));
+                    if let Some(old) = self.camera_preview.replace(image) {
+                        crate::history::media_video::retire(old, cx);
+                    }
+                }
+                if self.camera_preview.is_some() {
+                    recording.duration = recording.started.elapsed();
+                }
+                camera::LIMIT
+            }
+        };
+        if recording.duration >= limit {
+            let send = recording.is_in_field || recording.is_locked();
             let weak = cx.weak_entity();
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |this, cx| this.finish_voice(send, cx));
             });
         }
+    }
+
+    fn round_preview(&self, cx: &App) -> impl gpui::IntoElement + use<> {
+        let frame = self.camera_preview.clone();
+        let bg = color(cx, ColorRef::Palette(ColorId::RadialBg));
+        let waiting = frame.is_none();
+        div()
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let side = preview_side(bounds.size);
+                        let square =
+                            gpui::Bounds::centered_at(bounds.center(), gpui::size(side, side));
+                        if let Some(frame) = frame {
+                            let _ = window.paint_image(
+                                square,
+                                square,
+                                gpui::Corners::all(side / 2.),
+                                frame,
+                                0,
+                                false,
+                            );
+                        } else {
+                            window.paint_quad(gpui::fill(square, bg).corner_radii(side / 2.));
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(waiting.then(|| {
+                div()
+                    .text_color(color(cx, ColorRef::Palette(ColorId::RadialFg)))
+                    .child(tr(cx, key::lng_community_chat_loading))
+            }))
     }
 
     pub(in crate::history) fn voice_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -507,6 +664,11 @@ impl HistoryView {
                 .top(px(0.0))
                 .left(px(0.0))
                 .size_full()
+                .children(
+                    recording
+                        .filter(|r| matches!(r.recorder, Capture::Round(_)))
+                        .map(|_| self.round_preview(cx)),
+                )
                 .child(tracker)
                 .children(
                     recording
@@ -522,6 +684,10 @@ impl HistoryView {
                 .into_any_element(),
         )
     }
+}
+
+fn preview_side(size: gpui::Size<Pixels>) -> Pixels {
+    (size.width.min(size.height) * 0.84).round().min(px(384.))
 }
 
 /// The round button over the send button (`VoiceRecordButton`).
@@ -552,7 +718,14 @@ fn level_button(recording: &Recording, cx: &App, send: impl Fn(&mut App) + 'stat
             .mt(px_of(position.y) * 2.0)
             .child(ui::icon(HISTORY_SEND_ICON).color(HISTORY_RECORD_VOICE_FG_ACTIVE_ICON))
     } else {
-        div().child(ui::icon(super::RECORD_ICON).color(HISTORY_RECORD_VOICE_FG_ACTIVE_ICON))
+        div().child(
+            ui::icon(if matches!(recording.recorder, Capture::Round(_)) {
+                super::CAMERA_ICON
+            } else {
+                super::RECORD_ICON
+            })
+            .color(HISTORY_RECORD_VOICE_FG_ACTIVE_ICON),
+        )
     };
     div()
         .id("voice-level")
@@ -686,6 +859,13 @@ fn padlock(fg: gpui::Hsla) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn round_preview_fits_the_chat_and_grows_on_laptops() {
+        assert_eq!(preview_side(gpui::size(px(700.), px(600.))), px(384.));
+        assert_eq!(preview_side(gpui::size(px(300.), px(500.))), px(252.));
+        assert_eq!(preview_side(gpui::size(px(700.), px(250.))), px(210.));
+    }
 
     #[test]
     fn durations_show_tenths() {

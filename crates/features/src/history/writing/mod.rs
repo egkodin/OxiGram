@@ -1,6 +1,7 @@
 //! The message field, drafts, recording and send options.
 
 pub(super) mod attach;
+mod camera;
 pub(super) mod drafts;
 pub(super) mod drop_area;
 pub(super) mod field_bar;
@@ -44,7 +45,6 @@ const FIELD_MARGIN: f32 = 4.0;
 
 /// The send button's microphone (`SendButton::paintRecord`), drawn from
 /// tdesktop's icon where tdesktop plays a Lottie animation.
-// shortcut: a still icon with no voice-to-round morph; round video messages come with M5.
 const RECORD_ICON: Icon = Icon::new(&[MonoIcon::new(
     IconMask::File {
         name: "chat/input_record",
@@ -59,6 +59,28 @@ static HISTORY_RECORD: IconButtonStyle = IconButtonStyle {
     icon_over: Icon::new(&[MonoIcon::new(
         IconMask::File {
             name: "chat/input_record",
+            modifiers: &[],
+        },
+        ColorRef::Palette(ColorId::HistoryComposeIconFgOver),
+        Margins::new(0, 0, 0, 0),
+    )]),
+    ..HISTORY_SEND.inner
+};
+
+const CAMERA_ICON: Icon = Icon::new(&[MonoIcon::new(
+    IconMask::File {
+        name: "calls/call_camera_active",
+        modifiers: &[],
+    },
+    ColorRef::Palette(ColorId::HistoryComposeIconFg),
+    Margins::new(0, 0, 0, 0),
+)]);
+
+static HISTORY_CAMERA: IconButtonStyle = IconButtonStyle {
+    icon: CAMERA_ICON,
+    icon_over: Icon::new(&[MonoIcon::new(
+        IconMask::File {
+            name: "calls/call_camera_active",
             modifiers: &[],
         },
         ColorRef::Palette(ColorId::HistoryComposeIconFgOver),
@@ -184,7 +206,17 @@ impl HistoryView {
         let field = self.compose.field.clone();
         let is_forwarding = matches!(self.compose.bar, Some(FieldBar::Forward(_)));
         let send = if field.read(cx).text().is_empty() && !is_forwarding {
-            self.record_button(IconButton::new("compose-record", &HISTORY_RECORD), cx)
+            self.record_button(
+                IconButton::new(
+                    "compose-record",
+                    if self.video_mode {
+                        &HISTORY_CAMERA
+                    } else {
+                        &HISTORY_RECORD
+                    },
+                ),
+                cx,
+            )
         } else {
             self.send_button(cx)
         };

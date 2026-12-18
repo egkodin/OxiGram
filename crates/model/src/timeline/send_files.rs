@@ -231,6 +231,29 @@ pub struct VoiceNote {
 }
 
 impl Session {
+    /// Sends a square MP4 as a round video message, preserving topic and reply.
+    pub fn send_round(
+        &self,
+        key: Key,
+        reply_to: Option<MessageId>,
+        path: &std::path::Path,
+        duration: std::time::Duration,
+    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+        let content =
+            InputMessageContent::InputMessageVideoNote(td_api::types::InputMessageVideoNote {
+                video_note: Box::new(td_api::types::InputVideoNote {
+                    video_note: Box::new(InputFile::Local(InputFileLocal {
+                        path: path.to_string_lossy().into_owned(),
+                    })),
+                    thumbnail: None,
+                    duration: duration.as_secs().clamp(1, 60) as i32,
+                    length: 384,
+                }),
+                self_destruct_type: None,
+            });
+        self.send_recording(key, reply_to, content, SendOptions::default())
+    }
+
     /// Sends `voice` to `chat` or its topic, replying to `reply_to`.
     pub fn send_voice(
         &self,
@@ -252,6 +275,17 @@ impl Session {
             caption: None,
             self_destruct_type: None,
         });
+        self.send_recording(Key { chat, topic }, reply_to, content, options)
+    }
+
+    fn send_recording(
+        &self,
+        key: Key,
+        reply_to: Option<MessageId>,
+        content: InputMessageContent,
+        options: SendOptions,
+    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+        let Key { chat, topic } = key;
         let request = self.client().request(&SendMessage {
             chat_id: chat.0,
             topic_id: topic.map(|topic| Box::new(topic.to_td())),

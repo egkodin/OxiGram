@@ -53,12 +53,12 @@ struct Shared {
     /// Frames played since `base`.
     played: AtomicU64,
     seek: Mutex<Option<Duration>>,
+    seeking: AtomicBool,
     is_paused: AtomicBool,
     /// How many source frames play per output frame, as `f32` bits.
     speed: AtomicU32,
     gain: AtomicU32,
-    /// The part of a source frame the speed stepped past, as `f64` bits.
-    fraction: AtomicU64,
+    tempo: Mutex<crate::tempo::Tempo>,
     /// The decoder reached the end of the file.
     is_drained: AtomicBool,
     reached_end: AtomicBool,
@@ -77,10 +77,11 @@ impl Shared {
             base: AtomicU64::new(0),
             played: AtomicU64::new(0),
             seek: Mutex::new((start > Duration::ZERO).then_some(start)),
+            seeking: AtomicBool::new(!start.is_zero()),
             is_paused: AtomicBool::new(false),
             speed: AtomicU32::new(1.0_f32.to_bits()),
             gain: AtomicU32::new(gain(volume).to_bits()),
-            fraction: AtomicU64::new(0),
+            tempo: Mutex::new(crate::tempo::Tempo::new(rate, usize::from(channels))),
             is_drained: AtomicBool::new(false),
             reached_end: AtomicBool::new(false),
             is_closed: AtomicBool::new(false),
@@ -105,10 +106,28 @@ impl Shared {
             Err(TryLockError::Poisoned(_)) => panic!("audio buffer lock poisoned"),
         };
         let speed = f32::from_bits(self.speed.load(Ordering::Relaxed));
-        let fraction = f64::from_bits(self.fraction.load(Ordering::Relaxed));
-        let (frames, fraction) = step(&buffer, output, self.channels, speed, fraction);
+        let available = buffer.len() / self.channels;
+        // Don't bake an underrun into the next grain.
+        if speed != 1.0
+            && !self.is_drained.load(Ordering::Acquire)
+            && available
+                < (self.rate as usize / 25 + output.len() / self.channels * 4)
+                    .min(self.ahead() / self.channels)
+        {
+            return;
+        }
+        let Ok(mut tempo) = self.tempo.try_lock() else {
+            return;
+        };
+        let frames = tempo.render(output, available, speed, |i, ch| {
+            buffer
+                .get(i * self.channels + ch)
+                .copied()
+                .unwrap_or_default()
+        });
         buffer.drain(..frames * self.channels);
-        self.fraction.store(fraction.to_bits(), Ordering::Relaxed);
+        self.played.fetch_add(frames as u64, Ordering::Relaxed);
+        drop(tempo);
         drop(buffer);
         let gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
         if gain == 0.0 {
@@ -118,8 +137,6 @@ impl Shared {
                 *sample *= gain;
             }
         }
-        let frames = u64::try_from(frames).unwrap_or(0);
-        self.played.fetch_add(frames, Ordering::Relaxed);
         self.space.notify_one();
     }
 
@@ -168,7 +185,6 @@ impl std::fmt::Debug for AudioPlayer {
 
 impl AudioPlayer {
     /// Starts playing `path`'s sound from `start`.
-    // shortcut: speed steps through the samples, so the pitch moves with it; tdesktop keeps the pitch (row 302).
     ///
     /// # Errors
     ///
@@ -232,6 +248,15 @@ impl AudioPlayer {
         }
     }
 
+    /// The audio clock for an accompanying video. During a seek, the old
+    /// output position is stale. After audio ends, video can finish alone.
+    pub fn sync_position(&self) -> Option<Duration> {
+        if self.shared.seeking.load(Ordering::Acquire) || self.is_finished() {
+            return None;
+        }
+        Some(self.position())
+    }
+
     /// Played to the end of the file.
     pub fn is_finished(&self) -> bool {
         self.shared.is_drained.load(Ordering::Acquire) && self.shared.buffer().is_empty()
@@ -272,7 +297,10 @@ impl AudioPlayer {
         // Change the wait predicate under the buffer mutex so a sleeping
         // decoder cannot miss the notification between checking and parking.
         let _buffer = self.shared.buffer();
-        *self.shared.seek.lock().expect("audio seek lock poisoned") = Some(to);
+        let mut seek = self.shared.seek.lock().expect("audio seek lock poisoned");
+        self.shared.seeking.store(true, Ordering::Release);
+        *seek = Some(to);
+        drop(seek);
         self.shared.space.notify_all();
     }
 }
@@ -489,10 +517,18 @@ impl Source {
         let mut buffer = shared.buffer();
         buffer.clear();
         shared.played.store(0, Ordering::Relaxed);
-        shared.fraction.store(0, Ordering::Relaxed);
+        shared.tempo.lock().expect("tempo lock poisoned").reset();
         shared
             .base
             .store(u64::try_from(micros).unwrap_or(0), Ordering::Relaxed);
+        if shared
+            .seek
+            .lock()
+            .expect("audio seek lock poisoned")
+            .is_none()
+        {
+            shared.seeking.store(false, Ordering::Release);
+        }
         Ok(())
     }
 
@@ -541,42 +577,6 @@ impl Source {
             .map(|bytes| f32::from_ne_bytes(*bytes))
             .collect())
     }
-}
-
-/// Fills `output` from `buffer`, `speed` source frames an output frame,
-/// each output frame the source frame it lands in; silence once the buffer
-/// runs out. Returns the whole source frames passed and the part of one
-/// left over for the next call.
-fn step(
-    buffer: &VecDeque<f32>,
-    output: &mut [f32],
-    channels: usize,
-    speed: f32,
-    mut fraction: f64,
-) -> (usize, f64) {
-    let channels = channels.max(1);
-    let available = buffer.len() / channels;
-    let mut frame = 0;
-    for out in output.chunks_exact_mut(channels) {
-        if frame >= available {
-            break;
-        }
-        for (channel, sample) in out.iter_mut().enumerate() {
-            *sample = buffer[frame * channels + channel];
-        }
-        fraction += f64::from(speed);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a few frames, positive"
-        )]
-        let whole = fraction.floor() as usize;
-        frame += whole;
-        #[expect(clippy::cast_precision_loss, reason = "a few frames")]
-        let passed = whole as f64;
-        fraction -= passed;
-    }
-    (frame.min(available), fraction)
 }
 
 /// Adds `samples` to the buffer, waiting while it holds enough; a seek or
@@ -669,21 +669,48 @@ mod tests {
     }
 
     #[test]
-    fn speed_steps_through_the_frames() {
-        let buffer: VecDeque<f32> = (0..8).map(|n| n as f32).collect();
-        let mut output = [0.0; 4];
-        assert_eq!(step(&buffer, &mut output, 2, 1.0, 0.0), (2, 0.0));
-        assert_eq!(output, [0.0, 1.0, 2.0, 3.0]);
-        let (frames, fraction) = step(&buffer, &mut output, 1, 1.5, 0.0);
-        assert_eq!((frames, fraction), (6, 0.0));
-        assert_eq!(output, [0.0, 1.0, 3.0, 4.0]);
-        let (frames, fraction) = step(&buffer, &mut output, 1, 0.5, 0.0);
-        assert_eq!((frames, fraction), (2, 0.0));
-        assert_eq!(output, [0.0, 0.0, 1.0, 1.0]);
-        // Past the buffer's end the rest stays silent.
-        let mut long = [9.0; 6];
-        assert_eq!(step(&buffer, &mut long, 2, 2.0, 0.0).0, 4);
-        assert_eq!(long, [0.0, 1.0, 4.0, 5.0, 9.0, 9.0]);
+    fn accelerated_stream_preserves_pitch_across_device_blocks() {
+        let shared = Shared::new(48000, 1, Duration::ZERO, 100);
+        shared.speed.store(2_f32.to_bits(), Ordering::Relaxed);
+        shared
+            .buffer()
+            .extend((0..48000).map(|i| (i as f32 * std::f32::consts::TAU * 233. / 48000.).sin()));
+        shared.is_drained.store(true, Ordering::Release);
+        let mut output = vec![0.; 24000];
+        for block in output.chunks_mut(256) {
+            shared.pull(block);
+        }
+        assert_eq!(shared.position(), Duration::from_secs(1));
+        assert!(shared.buffer().is_empty());
+        let cycles = output
+            .windows(2)
+            .filter(|w| w[0] <= 0. && w[1] > 0.)
+            .count();
+        assert!(
+            cycles.abs_diff(117) <= 2,
+            "{cycles} cycles in half a second"
+        );
+    }
+
+    #[test]
+    fn round_clock_follows_played_frames_and_releases_at_eof() {
+        let player = AudioPlayer {
+            shared: Arc::new(Shared::new(48000, 1, Duration::ZERO, 100)),
+            signal: None,
+            _sink: Sink::Clock,
+        };
+        let mut output = [0.; 480];
+        player.shared.pull(&mut output);
+        assert_eq!(player.sync_position(), Some(Duration::ZERO));
+        player.shared.buffer().extend([0.; 960]);
+        player.shared.pull(&mut output);
+        assert_eq!(player.sync_position(), Some(Duration::from_millis(10)));
+        player.shared.is_drained.store(true, Ordering::Release);
+        player.shared.pull(&mut output);
+        assert_eq!(player.sync_position(), None);
+        player.shared.is_drained.store(false, Ordering::Release);
+        player.seek(Duration::ZERO);
+        assert_eq!(player.sync_position(), None);
     }
 
     #[test]

@@ -1,5 +1,23 @@
 # Progress
 
+## Round capture startup (2026-12-18)
+
+- A device clock jump during startup reached the duration-limit branch before both tracks had arrived. The macOS helper now starts on a real video frame, measures the limit with the host clock and rebases discontinuous presentation times for each track. Brief audio backpressure no longer aborts capture.
+- The previous helper failed the synthetic clock-jump case. Both normal and discontinuous inputs passed `bash scripts/test-round-macos.sh` after the change. The two-second clips retained 60 video frames, AAC and aligned timelines. Swift compiled with warnings treated as errors. Verified the separate local app signature and version. Physical capture and sending remain untested.
+
+## Round recording and playback follow-up (2026-12-18)
+
+- The previous macOS capture produced discontinuous audio timestamps. A native helper now uses one capture session for audio and video and forwards the source timestamps to AVAssetWriter. The encoder can prepare during the hold gesture. Opening the devices requires a second, explicit signal from the client.
+- Preview frames use a single replaceable slot. The circular view scales to 84% of the smaller chat dimension, capped at 384 logical pixels. The timer excludes camera warmup. During playback, linked rounds follow the played audio position and allow trailing audio to finish.
+- Offline macOS checks cover synthetic native video and audio, preview geometry, the FFmpeg fallback and audio clock handoff. Hardware startup, lip sync on a live recording and Telegram delivery require a device check.
+
+## Voice tempo, video notes and forum navigation (2026-12-18)
+
+- Both predecoded voices and streamed audio use waveform similarity overlap-add with a separate source clock. Offline tests measure frequency and elapsed source frames across block boundaries.
+- The recording button switches between microphone and camera on click. Hold to capture through the macOS AVFoundation helper or a local FFmpeg process on Linux and Windows. It produces a mirrored preview and a masked square MP4 for TDLib. See [video messages](docs/build.md#video-messages) for permissions and temporary file handling.
+- Supergroup forum metadata opens a paginated topic list. Forum IDs survive message conversion and drive history, read source, forwarding and sends. Returning refreshes topic counts. Live list reordering and per-topic draft restoration remain open.
+- macOS arm64 checks used Rust 1.99.1, system FFmpeg and the local 0.1.9 bundle's TDLib 1.8.69 (same repository pin). Built the runtime-shaders development client and verified its version and local bundle signature. Checked model, media and features dependencies manually because deslop-please was unavailable. Camera hardware, live Telegram, Windows and Linux remain unverified.
+
 ## Built-in proxy switch (2026-12-16)
 
 - Proxy settings choose the profile for the next launch. Explicit launch

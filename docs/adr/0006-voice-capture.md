@@ -148,3 +148,13 @@ Sound (`media/src/audio.rs`, 2026-11-03): music and a video's track decode
 through FFmpeg on a thread of their own and swresample to the default
 output's rate and channels as packed f32, through cpal like the voice
 player. Voice messages still decode whole with libopus.
+
+## Video note capture on macOS (2026-12-18)
+
+The macOS build compiles a small Swift helper using the system AVFoundation,
+Core Image and Accelerate frameworks. It records both devices in one session
+to preserve sample timestamps and sends mirrored BGRA previews to the existing
+Rust reader. The executable boundary keeps capture independent of the UI
+and permits cancellation by closing the process. The application and release
+bundles must include and sign the helper. Linux and Windows retain FFmpeg
+capture. Voice recording and media decoding keep their existing dependencies.

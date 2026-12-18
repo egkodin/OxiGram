@@ -81,6 +81,21 @@ credentials and start the client:
 )
 ```
 
+## Video messages
+
+On macOS, the build uses `xcrun swiftc` to compile the native `oxigram-camera` helper. Keep it beside the client executable. AVFoundation opens the default camera and microphone only after the hold gesture. Grant both permissions when prompted. The recording timer starts with the first preview frame.
+
+Linux and Windows use a trusted FFmpeg executable with libx264 and AAC. Set `OXIGRAM_FFMPEG_BIN` to an absolute executable path before starting the client if needed. Linux also checks `/usr/local/bin` and `/usr/bin`.
+
+- Linux uses V4L2 at `/dev/video0` and the default PulseAudio input.
+- Windows requires `OXIGRAM_FFMPEG_BIN` and `OXIGRAM_DSHOW_INPUT`. Set the latter to `video=CAMERA_NAME:audio=MICROPHONE_NAME` using device names from `ffmpeg -list_devices true -f dshow -i dummy`.
+
+If capture fails, check those device permissions, close other camera apps and, on Linux or Windows, verify the input and encoder with `ffmpeg -devices` and `ffmpeg -encoders`. Switch back to audio with a click. A recording must contain at least one second of media. Recording ends at 60 seconds. Release outside the field before locking to discard the clip. When locked, use Cancel or Send.
+
+The preview is mirrored locally. The encoded 384 × 384 MP4 masks the corners before upload. Cancelled and rejected local recordings are removed. A file accepted by TDLib stays in the system temporary directory as `oxigram-round-*/round.mp4` because pending uploads can outlive the chat. The system may clear those files. Only remove them manually after upload is complete.
+
+On macOS, `bash scripts/test-round-macos.sh` exercises the native writer offline with Python 3, FFmpeg and ffprobe. It checks generated media with normal timestamps and with simulated camera and microphone clock jumps. First-frame timings exclude device startup. Run `cargo test -p features synthetic_round -- --ignored` with FFmpeg installed to check encoding, preview, masking and cancellation using generated inputs without a camera or Telegram account.
+
 ## Optional native Telegram proxy
 
 OxiGram includes a local MTProto-to-WebSocket helper based on

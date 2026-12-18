@@ -262,6 +262,36 @@ impl MainView {
                     HistoryEvent::Link(link) => {
                         links::open(link.clone(), &this.link_targets(), window, cx)
                     }
+                    HistoryEvent::OpenForum(key, title, target) => {
+                        if this
+                            .history
+                            .as_ref()
+                            .is_none_or(|current| current.read(cx).key() != key.chat.into())
+                        {
+                            return;
+                        }
+                        if let (Some(parent), Some(subscription)) =
+                            (this.history.take(), this._history_subscription.take())
+                        {
+                            this.parents.push((parent, subscription));
+                        }
+                        let history = cx.new(|cx| {
+                            let mut view = HistoryView::new(
+                                this.store.clone(),
+                                this.layers.clone(),
+                                *key,
+                                this.focus.clone(),
+                                window,
+                                cx,
+                            );
+                            view.forum_title = Some(title.clone());
+                            if let Some(id) = target {
+                                view.jump_to(*id, cx);
+                            }
+                            view
+                        });
+                        this.show_history(history, window, cx);
+                    }
                     HistoryEvent::OpenThread(start) => {
                         this.open_thread(start.as_ref().clone(), window, cx);
                     }
@@ -299,6 +329,7 @@ impl MainView {
     /// goes back to the chat.
     fn close_chat(&mut self, cx: &mut Context<Self>) {
         if let Some((parent, subscription)) = self.parents.pop() {
+            parent.update(cx, |view, cx| view.refresh_forum(cx));
             self.history = Some(parent);
             self._history_subscription = Some(subscription);
             cx.notify();

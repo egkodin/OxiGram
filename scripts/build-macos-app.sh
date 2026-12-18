@@ -26,6 +26,7 @@ app="$root/target/OxiGram.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/oxigram "$app/Contents/MacOS/oxigram-bin"
 cp target/release/oxigram-proxy "$app/Contents/MacOS/oxigram-proxy"
+cp target/release/oxigram-camera "$app/Contents/MacOS/oxigram-camera"
 # The icon is the owner's local file (git-ignored), used when present.
 icon="$root/resources/OxiGram.icns"
 [[ ! -f "$icon" ]] || cp "$icon" "$app/Contents/Resources/OxiGram.icns"
@@ -43,6 +44,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCameraUsageDescription</key><string>OxiGram uses the camera to record video messages.</string>
 <key>NSMicrophoneUsageDescription</key><string>OxiGram uses the microphone to record voice messages.</string>
 </dict></plist>
 PLIST
@@ -67,5 +69,6 @@ chmod +x "$launcher"
 codesign --force --sign - "$app/Contents/MacOS/libtdjson.$(cat tdlib/VERSION).dylib"
 codesign --force --sign - "$app/Contents/MacOS/oxigram-bin"
 codesign --force --sign - "$app/Contents/MacOS/oxigram-proxy"
+codesign --force --sign - "$app/Contents/MacOS/oxigram-camera"
 codesign --force --sign - "$app"
 echo "$app"

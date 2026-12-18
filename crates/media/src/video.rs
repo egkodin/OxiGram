@@ -217,6 +217,18 @@ struct Source {
     info: VideoInfo,
 }
 
+/// Validate the finished camera file before handing it to TDLib.
+pub fn round_duration(path: &Path) -> Option<Duration> {
+    let source = Source::open(Origin::Path(path.to_owned())).ok()?;
+    source.input.streams().best(media::Type::Audio)?;
+    let info = source.info;
+    (info.width == 384
+        && info.height == 384
+        && info.duration >= Duration::from_secs(1)
+        && info.duration <= Duration::from_millis(60100))
+    .then_some(info.duration)
+}
+
 impl Source {
     fn open(origin: Origin) -> Result<Self, VideoError> {
         ffmpeg::init().map_err(VideoError::Open)?;

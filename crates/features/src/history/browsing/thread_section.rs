@@ -78,11 +78,16 @@ impl HistoryView {
 
     /// "12 comments" after the back arrow.
     pub(in crate::history) fn thread_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let head = self.thread.as_ref()?;
-        let title = if head.count > 0 {
-            plural_count(strings(cx), key::lng_comments_header, head.count)
+        let title = if let Some(title) = &self.forum_title {
+            title.clone()
+        } else if let Some(head) = &self.thread {
+            if head.count > 0 {
+                plural_count(strings(cx), key::lng_comments_header, head.count)
+            } else {
+                tr(cx, key::lng_comments_header_none).to_string()
+            }
         } else {
-            tr(cx, key::lng_comments_header_none).to_string()
+            return None;
         };
         let weak = cx.weak_entity();
         Some(top_bar::section_bar(

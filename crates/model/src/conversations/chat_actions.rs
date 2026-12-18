@@ -255,7 +255,7 @@ impl Session {
         chat: ChatId,
         message: MessageId,
     ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        self.view_messages(chat, vec![message])
+        self.view_messages(chat.into(), vec![message])
     }
 
     /// Tells TDLib the user sees `messages` in the chat's history, which
@@ -263,16 +263,19 @@ impl Session {
     /// `Views::Withhold`.
     pub fn view_messages(
         &self,
-        chat: ChatId,
+        key: crate::thread::Key,
         messages: Vec<MessageId>,
     ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
         let request = (self.views() == crate::Views::Report).then(|| {
             self.client().request(&ViewMessages {
-                chat_id: chat.0,
+                chat_id: key.chat.0,
                 message_ids: messages.into_iter().map(|id| id.0).collect(),
-                source: Some(Box::new(MessageSource::ChatHistory(
-                    MessageSourceChatHistory {},
-                ))),
+                source: Some(Box::new(match key.topic {
+                    Some(crate::message::Topic::Forum(_)) => MessageSource::ForumTopicHistory(
+                        td_api::types::MessageSourceForumTopicHistory {},
+                    ),
+                    _ => MessageSource::ChatHistory(MessageSourceChatHistory {}),
+                })),
                 force_read: false,
             })
         });

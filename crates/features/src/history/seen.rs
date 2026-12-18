@@ -29,7 +29,7 @@ impl HistoryView {
         if ids.is_empty() {
             return;
         }
-        let task = self.store.read(cx).session().view_messages(self.chat, ids);
+        let task = self.store.read(cx).session().view_messages(self.key(), ids);
         spawn(
             async move {
                 if let Err(error) = task.await {

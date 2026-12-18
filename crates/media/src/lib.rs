@@ -16,6 +16,7 @@ pub mod lottie;
 mod player;
 mod resample;
 pub mod stream;
+mod tempo;
 mod video;
 mod waveform;
 
@@ -24,6 +25,7 @@ pub use capture::{Progress, RecordError, Recorded, Recorder, Source, Stopping};
 pub use decode::{DecodeError, Decoded, PREDECODE_VOICE_SECONDS, decode};
 pub use devices::{PlayError, silence_output};
 pub use player::Player;
+pub use video::round_duration;
 pub use video::{Output, VideoDecoder, VideoError, VideoFrame, VideoInfo};
 
 /// The speeds the players take (`kSpeedMin`, `kSpeedMax` are 0.5 and 2.5;
