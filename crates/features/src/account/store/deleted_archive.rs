@@ -15,7 +15,7 @@ use model::message::{Content, Message};
 use model::{ChatId, MessageId, UserId};
 use serde::{Deserialize, Serialize};
 
-use snapshot::{Snapshot, is_expired_placeholder};
+use snapshot::{PollSnapshot, Snapshot, is_expired_placeholder};
 
 const CANDIDATE_LIMIT: usize = 512;
 const ARCHIVE_LIMIT: usize = 256;
@@ -328,6 +328,28 @@ impl Archive {
             .find(|entry| entry.is(chat, message))
         {
             entry.revision = entry.revision.max(revision);
+        }
+    }
+
+    pub(crate) fn observe_poll(&mut self, poll: &model::poll::Poll) {
+        let snapshot = Snapshot::Poll {
+            poll: PollSnapshot::from(poll),
+        };
+        if snapshot.bytes() > TEXT_LIMIT {
+            return;
+        }
+        let mut changed = false;
+        for entry in &mut self.candidates {
+            if matches!(
+                &entry.content,
+                Snapshot::Poll { poll: current } if current.id == poll.id
+            ) {
+                entry.content = snapshot.clone();
+                changed = true;
+            }
+        }
+        if changed {
+            self.trim_candidates();
         }
     }
 
@@ -1085,6 +1107,73 @@ mod tests {
             caption: FormattedText::plain(caption),
             ..Media::default()
         })
+    }
+
+    #[test]
+    fn poll_updates_refresh_candidates_before_deletion() {
+        let directory = tempfile::tempdir().expect("fixture");
+        let owner = UserId(3);
+        let chat = ChatId(1);
+        let mut archive = load(directory.path(), owner).expect("archive");
+        archive.set_watching(chat, true);
+        let mut updated = Poll {
+            id: 42,
+            question: FormattedText::plain("Lunch?"),
+            options: vec![
+                PollOption {
+                    index: 0,
+                    text: FormattedText::plain("Yes"),
+                    voters: 0,
+                    percentage: 0,
+                    is_chosen: false,
+                    is_being_chosen: false,
+                },
+                PollOption {
+                    index: 1,
+                    text: FormattedText::plain("No"),
+                    voters: 1,
+                    percentage: 100,
+                    is_chosen: false,
+                    is_being_chosen: false,
+                },
+            ],
+            total_voters: 1,
+            is_anonymous: true,
+            allows_multiple_answers: false,
+            allows_revoting: false,
+            can_see_results: false,
+            is_closed: false,
+            close_date: 0,
+            kind: PollKind::Regular,
+        };
+        let original = Message::new(
+            MessageId(10),
+            chat,
+            Sender::User(UserId(2)),
+            Content::Poll(Box::new(updated.clone())),
+        );
+        archive.observe(&original, String::new);
+
+        updated.is_closed = true;
+        updated.is_anonymous = false;
+        updated.total_voters = 3;
+        updated.options[0].voters = 2;
+        updated.options[0].percentage = 67;
+        updated.options[0].is_chosen = true;
+        updated.options[1].voters = 1;
+        updated.options[1].percentage = 33;
+        let mut unrelated = updated.clone();
+        unrelated.id = 43;
+        archive.observe_poll(&unrelated);
+        archive.observe_poll(&updated);
+
+        assert!(archive.deleted(chat, &[original.id]));
+        assert_eq!(
+            archive.entries(chat).next().expect("entry").content,
+            Snapshot::Poll {
+                poll: PollSnapshot::from(&updated),
+            }
+        );
     }
 
     #[test]

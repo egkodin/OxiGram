@@ -272,6 +272,9 @@ fn observe(archive: &mut Archive, state: &State, event: &Event) -> bool {
         }) => {
             archive.edited_at(*chat, *message, *edit_date);
         }
+        Event::Chats(ChatChange::Poll(poll)) => {
+            archive.observe_poll(poll);
+        }
         Event::Messages(MessageChange::Deleted {
             chat,
             messages,
@@ -304,6 +307,7 @@ mod tests {
         MessageId,
         chat::ChatKind,
         message::{Content, Message},
+        poll::{Poll, PollKind, PollOption},
         text::FormattedText,
     };
 
@@ -345,6 +349,80 @@ mod tests {
         assert!(!observe(&mut archive, &state, &delete(10, true)));
         assert!(observe(&mut archive, &state, &delete(10, false)));
         assert_eq!(archive.entries(chat).count(), 1);
+    }
+
+    #[test]
+    fn poll_updates_refresh_candidates_before_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = Archive::load(dir.path(), UserId(1), &[1; 32]).unwrap();
+        let chat = ChatId(7);
+        let user = UserId(8);
+        let mut state = State::default();
+        state.apply(Event::Chats(ChatChange::Chat(Box::new(Chat::new(
+            chat,
+            ChatKind::Private { user },
+            "fixture",
+        )))));
+        archive.set_watching(chat, true);
+        let mut poll = Poll {
+            id: 42,
+            question: FormattedText::plain("Lunch?"),
+            options: vec![
+                PollOption {
+                    index: 0,
+                    text: FormattedText::plain("Yes"),
+                    voters: 0,
+                    percentage: 0,
+                    is_chosen: false,
+                    is_being_chosen: false,
+                },
+                PollOption {
+                    index: 1,
+                    text: FormattedText::plain("No"),
+                    voters: 1,
+                    percentage: 100,
+                    is_chosen: false,
+                    is_being_chosen: false,
+                },
+            ],
+            total_voters: 1,
+            is_anonymous: true,
+            allows_multiple_answers: false,
+            allows_revoting: false,
+            can_see_results: false,
+            is_closed: false,
+            close_date: 0,
+            kind: PollKind::Regular,
+        };
+        let incoming = Event::Messages(MessageChange::New(Box::new(Message::new(
+            MessageId(10),
+            chat,
+            Sender::User(user),
+            Content::Poll(Box::new(poll.clone())),
+        ))));
+        assert!(!observe(&mut archive, &state, &incoming));
+
+        poll.is_closed = true;
+        poll.total_voters = 3;
+        poll.options[0].voters = 2;
+        poll.options[0].percentage = 66;
+        poll.options[0].is_chosen = true;
+        poll.options[1].voters = 1;
+        poll.options[1].percentage = 34;
+        let update = Event::Chats(ChatChange::Poll(Box::new(poll)));
+        assert!(!observe(&mut archive, &state, &update));
+        let deleted = Event::Messages(MessageChange::Deleted {
+            chat,
+            messages: vec![MessageId(10)],
+            from_cache: false,
+        });
+        assert!(observe(&mut archive, &state, &deleted));
+
+        let strings = i18n::Strings::english();
+        let entry = archive.entries(chat).next().expect("saved poll");
+        let description = entry.describe(&strings, state.chats());
+        assert!(description.contains("Final results"), "{description}");
+        assert!(description.contains("3 votes"), "{description}");
     }
 
     #[test]

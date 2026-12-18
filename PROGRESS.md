@@ -38,13 +38,14 @@
   polls, checklists, calls, service messages and an unsupported marker. Media
   files are not stored. Secret chats can enable the archive, and incoming
   one-time/self-destructing messages are retained; expired placeholders never
-  replace an already observed copy. Outgoing, scheduled and cache-eviction
-  exclusions remain, and legacy plain-text archives still load.
-- Verified on macOS: formatting, strict Clippy for `features`, `model` and
-  `i18n`, `features` tests (262 passed, 1 ignored), `model` tests (81 passed)
-  and `i18n` tests (6 passed). The workspace check reached `gpui_apple` and
-  stopped because the local Metal toolchain is absent; live UI and
-  static-FFmpeg linking were not checked.
+  replace an already observed copy. Poll vote and close updates refresh
+  candidate snapshots by poll ID before deletion. Outgoing, scheduled and
+  cache-eviction exclusions remain, and legacy plain-text archives still load.
+- Verified on macOS after merging `main`: formatting, TDLib schema check,
+  strict Clippy for `features`, `model` and `i18n`, `features` tests (266
+  passed, 3 ignored), `model` tests (88 passed) and `i18n` tests (6 passed).
+  The workspace check reached `gpui_apple` and stopped because the local Metal
+  toolchain is absent; live UI and static-FFmpeg linking were not checked.
 
 ## Built-in proxy switch (2026-12-16)
 
