@@ -33,7 +33,34 @@ fn run() -> Result<(), String> {
     }
 
     match var("CARGO_CFG_TARGET_OS")?.as_str() {
-        "macos" => println!("cargo::rustc-link-arg-bins=-Wl,-rpath,@executable_path"),
+        "macos" => {
+            println!("cargo::rustc-link-arg-bins=-Wl,-rpath,@executable_path");
+            println!("cargo::rerun-if-changed=macos/RoundCapture.swift");
+            let arch = match var("CARGO_CFG_TARGET_ARCH")?.as_str() {
+                "aarch64" => "arm64",
+                "x86_64" => "x86_64",
+                other => return Err(format!("unsupported macOS architecture {other}")),
+            };
+            let output = std::process::Command::new("xcrun")
+                .args([
+                    "swiftc",
+                    "-O",
+                    "-target",
+                    &format!("{arch}-apple-macosx12.0"),
+                    "-module-cache-path",
+                ])
+                .arg(out_dir.join("swift-cache"))
+                .args(["macos/RoundCapture.swift", "-o"])
+                .arg(exe_dir.join("oxigram-camera"))
+                .output()
+                .map_err(|error| format!("building macOS camera helper: {error}"))?;
+            if !output.status.success() {
+                for line in String::from_utf8_lossy(&output.stderr).lines() {
+                    println!("cargo::warning={line}");
+                }
+                return Err(format!("swiftc failed: {}", output.status));
+            }
+        }
         "windows" => {}
         _ => println!("cargo::rustc-link-arg-bins=-Wl,-rpath,$ORIGIN"),
     }

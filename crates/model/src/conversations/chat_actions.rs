@@ -11,9 +11,7 @@ use td_api::functions::{
     SetChatNotificationSettings, SetMessageSenderBlockList, SetPinnedChats,
     ToggleChatIsMarkedAsUnread, ToggleChatIsPinned, ViewMessages,
 };
-use td_api::types::{
-    BlockListMain, MessageSenderUser, MessageSourceChatHistory, MessageSourceChatList,
-};
+use td_api::types::{BlockListMain, MessageSenderUser, MessageSourceChatList};
 
 use crate::chat::ChatList;
 use crate::ids::{ChatId, FolderId, MessageId, UserId};
@@ -238,42 +236,6 @@ impl Session {
             self.client().request(&OpenMessageContent {
                 chat_id: chat.0,
                 message_id: message.0,
-            })
-        });
-        async move {
-            match request {
-                Some(request) => done(request.await),
-                None => Ok(()),
-            }
-        }
-    }
-
-    /// Tells TDLib the user saw `message` in the chat, which reads it and
-    /// its mention or reactions; nothing with `Views::Withhold`.
-    pub fn view_message(
-        &self,
-        chat: ChatId,
-        message: MessageId,
-    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        self.view_messages(chat, vec![message])
-    }
-
-    /// Tells TDLib the user sees `messages` in the chat's history, which
-    /// refreshes their views and reactions and reads them; nothing with
-    /// `Views::Withhold`.
-    pub fn view_messages(
-        &self,
-        chat: ChatId,
-        messages: Vec<MessageId>,
-    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        let request = (self.views() == crate::Views::Report).then(|| {
-            self.client().request(&ViewMessages {
-                chat_id: chat.0,
-                message_ids: messages.into_iter().map(|id| id.0).collect(),
-                source: Some(Box::new(MessageSource::ChatHistory(
-                    MessageSourceChatHistory {},
-                ))),
-                force_read: false,
             })
         });
         async move {

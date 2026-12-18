@@ -311,6 +311,7 @@ mod tests {
             state.apply(model::Event::Chats(Change::Chat(Box::new(chat))));
         }
         state.apply(model::Event::Chats(Change::Supergroup {
+            is_forum: false,
             supergroup: SupergroupId(3),
             count: 10,
             status: MemberStatus::Member,

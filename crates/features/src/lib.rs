@@ -19,7 +19,7 @@ pub(crate) use screens::{call_history, downloads, info, links};
 mod presentation;
 pub use presentation::lang;
 pub(crate) use presentation::{
-    currency, file_sizes, hashtags, lottie, message_presentation, ranked, status,
+    currency, file_sizes, hashtags, lottie, message_presentation, ranked, status, swipe,
 };
 mod window;
 pub use window::title_bar;
@@ -28,7 +28,6 @@ mod columns;
 mod history;
 mod intro;
 mod settings_screen;
-mod swipe;
 
 /// What the app calls itself in its title bar and menu footer.
 pub const APP_NAME: &str = "OxiGram";

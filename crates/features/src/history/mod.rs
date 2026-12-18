@@ -9,6 +9,7 @@ use browsing::{
     sponsored, thread_section, top_bar, unread,
 };
 use jiff::ZonedDateTime;
+pub(crate) use thread_section::Section;
 mod writing;
 use writing::{
     attach, drafts, drop_area, field_bar, schedule_box, send_files_box, send_menu, voice,
@@ -101,8 +102,8 @@ pub(crate) enum HistoryEvent {
     Close,
     /// A link in a message other than a spoiler, which reveals in place.
     Link(Link),
-    /// A post's comments, to show over this chat.
-    OpenThread(Box<model::thread::Thread>),
+    /// A topic or discussion displayed over the current history.
+    OpenSection(Section),
     /// Another chat to open in place of this one.
     OpenChat(ChatId),
     /// The chat's profile (`Window::SessionController::showPeerInfo`).
@@ -172,12 +173,16 @@ pub(crate) struct HistoryView {
     pull: pull_next::Pull,
     gestures: gestures::ChatGestures,
     /// Set in a post's comments.
+    forum: Option<thread_section::Forum>,
+    forum_title: Option<String>,
     thread: Option<thread_section::ThreadHead>,
     /// The ad after the last post, its item after the messages.
     ad: sponsored::Ad,
     compose: writing::Compose,
     emoji: EmojiPanel,
     drop_zones: Option<drop_area::DropZones>,
+    camera_preview: Option<Arc<gpui::RenderImage>>,
+    video_mode: bool,
     voice: voice::Voice,
     focus: FocusHandle,
     _subscription: Subscription,
@@ -230,11 +235,17 @@ impl HistoryView {
             }
         });
         cx.on_release(move |this, cx| {
+            this.clear_camera_preview(cx);
             this.save_draft(cx);
             this.store.update(cx, |store, cx| store.close_chat(key, cx));
         })
         .detach();
         let subscription = cx.observe(&store, |this, _, cx| {
+            if this.forum.is_some() {
+                this.observe_forum(cx);
+                cx.notify();
+                return;
+            }
             let revision = this
                 .store
                 .read(cx)
@@ -329,11 +340,15 @@ impl HistoryView {
             search: None,
             pull: pull_next::Pull::default(),
             gestures: gestures::ChatGestures::default(),
+            forum: None,
+            forum_title: None,
             thread: None,
             ad: sponsored::Ad::default(),
             compose,
             emoji: EmojiPanel::new(),
             drop_zones: None,
+            camera_preview: None,
+            video_mode: false,
             voice: voice::Voice::default(),
             focus,
             _subscription: subscription,
@@ -344,6 +359,11 @@ impl HistoryView {
             _lottie_subscription: crate::lottie::observe(cx),
             motions: reaction_motion::Motions::default(),
         };
+        if key.topic.is_none() && view.store.read(cx).state().chats().is_forum(key.chat) {
+            view.forum = Some(thread_section::Forum::default());
+            view.refresh_forum(cx);
+            return view;
+        }
         // shortcut: threads open at their newest reply, not the first unread; with the thread's read state (M4).
         let page = match key.topic {
             None => view.first_page(cx),
@@ -474,7 +494,7 @@ impl HistoryView {
     }
 
     fn load(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.loading.is_some() {
+        if self.forum.is_some() || self.loading.is_some() {
             return;
         }
         self.loading = Some(page);
@@ -821,6 +841,9 @@ impl HistoryView {
 
 impl Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(list) = &self.forum {
+            return self.forum_view(list, cx);
+        }
         self.gestures.feedback.animate(window);
         self.tick_voice(window, cx);
         self.tick_inline(window, cx);
@@ -963,5 +986,6 @@ impl Render for HistoryView {
             .children(can_attach.then(|| self.drop_area(cx)).flatten())
             .children(can_attach.then(|| self.voice_overlay(cx)).flatten())
             .children(self.menu_overlay(window, cx))
+            .into_any_element()
     }
 }

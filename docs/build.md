@@ -81,6 +81,20 @@ credentials and start the client:
 )
 ```
 
+## Video messages
+
+On macOS, the build uses `xcrun swiftc` to compile the native `oxigram-camera` helper. Keep it beside the client executable. AVFoundation opens the default camera and microphone only after the hold gesture. Grant both permissions when prompted. The recording timer starts with the first preview frame.
+
+On Windows the release includes FFmpeg and OpenH264. Holding the camera button detects the first video and audio devices reported by DirectShow. No terminal, extra download or environment variables are required. On a PC with multiple devices, an optional `OXIGRAM_DSHOW_INPUT=video=CAMERA_NAME:audio=MICROPHONE_NAME` selects a pair. Developers may point `OXIGRAM_FFMPEG_BIN` to an absolute, trusted FFmpeg executable with libx264 and AAC; overrides retain their original codec behavior.
+
+Linux uses a trusted FFmpeg executable with libx264 and AAC. By default capture uses V4L2 at `/dev/video0` and the default PulseAudio input. Set `OXIGRAM_FFMPEG_BIN` to an absolute path if FFmpeg is not in `/usr/local/bin` or `/usr/bin`.
+
+If capture fails, check camera and microphone permissions and close other camera apps. Switch back to audio with a click. A recording must contain at least one second of media. Recording ends at 60 seconds. Release outside the field before locking to discard the clip. When locked, use Cancel or Send.
+
+The preview is mirrored locally. The encoded 384 × 384 MP4 masks the corners before upload. Cancelled or rejected recordings are removed. A submitted video is staged in the account's private `round-outbox` until TDLib confirms it has imported every byte into its own managed cache. Closing the chat does not cancel the handoff; interrupted imports can use the same source after restart. Telegram uploads and retries use the managed cache after import. Explicit sign-out discards any still-staged imports for that account; simply quitting does not. There is no permanent successful-send copy in the system temp directory. The account's staging and media cache are not encrypted by this change.
+
+On macOS, `bash scripts/test-round-macos.sh` exercises the native writer offline with Python 3, FFmpeg and ffprobe. It checks generated media with normal timestamps and with simulated camera and microphone clock jumps. First-frame timings exclude device startup. Run `cargo test -p features synthetic_round -- --ignored` with FFmpeg installed to check encoding, preview, masking and cancellation using generated inputs without a camera or Telegram account.
+
 ## Optional native Telegram proxy
 
 OxiGram includes a local MTProto-to-WebSocket helper based on

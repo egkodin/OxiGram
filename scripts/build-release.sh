@@ -41,7 +41,7 @@ case "$(uname -s)" in
         export CARGO_TARGET_DIR="$(cygpath -m "$work/cargo")"
         "$VCPKG_ROOT/vcpkg.exe" install \
             gperf:x64-windows openssl:x64-windows zlib:x64-windows \
-            'ffmpeg[core,avcodec,avformat,swresample,swscale,vpx]:x64-windows'
+            'ffmpeg[core,ffmpeg,avcodec,avdevice,avfilter,avformat,openh264,swresample,swscale,vpx]:x64-windows'
         export PATH="$(cygpath -u "$VCPKG_ROOT")/installed/x64-windows/bin:$PATH"
         bash scripts/build-tdlib.sh
         features=runtime-shaders

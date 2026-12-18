@@ -1367,6 +1367,7 @@ fn write_restrictions() -> Vec<Event> {
             positions: Vec::new(),
         }),
         Event::Chats(Change::Supergroup {
+            is_forum: false,
             supergroup: model::SupergroupId(200),
             count: 48_210,
             status: model::rights::MemberStatus::Left,

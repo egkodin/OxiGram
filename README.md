@@ -23,6 +23,10 @@ Unlock your [system credential store](docs/build.md#local-profiles-and-lock) and
 
 Chat folders, multiple accounts, conversation search, reactions, stickers, GIFs, voice messages, and recent calls. [See the emoji picker](docs/images/oxigram-emoji-picker.webp).
 
+Open a forum group to choose a topic. Use the back arrow to return to the topic list. Voice and video messages adjust playback speed while preserving pitch.
+
+Click the microphone to switch to video messages. Hold the camera to record and release inside the field to send. Release outside to cancel, or slide up to lock. [Recording setup and privacy](docs/build.md#video-messages).
+
 ## Documentation
 
 [Build from source](docs/build.md) · [Roadmap](docs/roadmap.md) · [Performance](docs/perf.md) · [Contributing](CONTRIBUTING.md)

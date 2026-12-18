@@ -215,7 +215,12 @@ impl History {
         self.scheduled.messages()
     }
 
-    pub(crate) fn set_scheduled(&mut self, messages: Vec<Message>) {
+    fn in_forum_scope(&self, message: &Message) -> bool {
+        !matches!(self.topic, Some(Topic::Forum(_))) || message.topic == self.topic
+    }
+
+    pub(crate) fn set_scheduled(&mut self, mut messages: Vec<Message>) {
+        messages.retain(|message| self.in_forum_scope(message));
         self.revision += 1;
         self.scheduled.set(messages);
     }
@@ -276,7 +281,7 @@ impl History {
     /// for marks that end reached.
     pub fn add_page(&mut self, page: Page, mut messages: Vec<Message>) {
         self.revision += 1;
-        messages.retain(|m| !self.was_deleted(m.chat, m.id));
+        messages.retain(|m| !self.was_deleted(m.chat, m.id) && self.in_forum_scope(m));
         let (oldest, newest) = match (self.messages.first(), self.messages.last()) {
             (Some(first), Some(last)) => (first.id, last.id),
             _ => match page {
@@ -377,6 +382,8 @@ impl History {
     pub(crate) fn apply(&mut self, change: Change) {
         self.revision += 1;
         match change {
+            Change::New(message) | Change::SendFailed { message, .. }
+                if !self.in_forum_scope(&message) => {}
             Change::New(message) if message.schedule.is_some() => self.scheduled.upsert(*message),
             Change::SendFailed { message, old } if message.schedule.is_some() => {
                 self.scheduled.replace(old, *message);
@@ -770,6 +777,22 @@ mod tests {
         chat.add_page(Page::Newest, page([20]));
         chat.apply(Change::New(Box::new(message(25))));
         assert_eq!(ids(&chat), [20, 25], "the whole chat takes every message");
+    }
+
+    #[test]
+    fn forum_pages_and_updates_stay_in_the_selected_topic() {
+        let topic = Some(Topic::Forum(22));
+        let mut history = History::new(topic);
+        let mut first = message(1);
+        first.topic = topic;
+        let mut other = message(2);
+        other.topic = Some(Topic::Forum(23));
+        history.add_page(Page::Newest, vec![other.clone(), first]);
+        history.apply(Change::New(Box::new(other)));
+        let mut next = message(3);
+        next.topic = topic;
+        history.apply(Change::New(Box::new(next)));
+        assert_eq!(ids(&history), [1, 3]);
     }
 
     #[test]

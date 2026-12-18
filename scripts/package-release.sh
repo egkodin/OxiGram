@@ -39,6 +39,7 @@ case "$(uname -s)" in
         mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
         cp "$build_dir/oxigram" "$app/Contents/MacOS/OxiGram"
         cp "$build_dir/oxigram-proxy" "$app/Contents/MacOS/oxigram-proxy"
+        cp "$build_dir/oxigram-camera" "$app/Contents/MacOS/oxigram-camera"
         cp resources/OxiGram.icns "$app/Contents/Resources/OxiGram.icns"
         mv "$stage/LICENSE" "$stage/NOTICE.md" "$app/Contents/Resources/"
         dylib="libtdjson.$tdlib_version.dylib"
@@ -55,6 +56,7 @@ case "$(uname -s)" in
 <key>CFBundleShortVersionString</key><string>$bundle_version</string>
 <key>CFBundleVersion</key><string>$bundle_version</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCameraUsageDescription</key><string>OxiGram uses the camera to record video messages.</string>
 <key>NSMicrophoneUsageDescription</key><string>OxiGram uses the microphone to record voice messages.</string>
 </dict></plist>
 PLIST
@@ -62,6 +64,7 @@ PLIST
         plutil -lint "$app/Contents/Info.plist"
         codesign --force --sign - "$app/Contents/MacOS/$dylib"
         codesign --force --sign - "$app/Contents/MacOS/oxigram-proxy"
+        codesign --force --sign - "$app/Contents/MacOS/oxigram-camera"
         codesign --force --sign - "$app"
         codesign --verify --deep --strict "$app"
         payload_root=OxiGram.app
@@ -79,10 +82,16 @@ PLIST
         cp "$build_dir/oxigram.exe" "$build_dir/oxigram-proxy.exe" "$build_dir/"*.dll "$stage/"
         triplet="${VCPKG_ROOT:?VCPKG_ROOT must point to vcpkg}/installed/x64-windows"
         cp "$triplet/bin/"*.dll "$stage/"
+        cp "$triplet/tools/ffmpeg/ffmpeg.exe" "$stage/ffmpeg.exe"
+        # Run next to the exact DLLs the standalone launcher will extract.
+        bash scripts/check-windows-round.sh "$stage/ffmpeg.exe" packaged
         mkdir -p "$stage/licenses"
         for copyright in "$triplet/share/"*/copyright; do
             library="$(basename "$(dirname "$copyright")")"
             cp "$copyright" "$stage/licenses/$library.txt"
+            if [[ -f "${copyright%/*}/vcpkg.spdx.json" ]]; then
+                cp "${copyright%/*}/vcpkg.spdx.json" "$stage/licenses/$library.spdx.json"
+            fi
         done
         write_update_marker "$stage" OxiGram.package
         payload_root=OxiGram

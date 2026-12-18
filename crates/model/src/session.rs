@@ -16,6 +16,7 @@ use crate::secret::Secret;
 pub struct Session {
     client: tg::Client,
     views: Views,
+    pub(crate) rounds: Option<crate::rounds::Outbox>,
 }
 
 /// Whether showing messages tells Telegram they were seen, which reads them.
@@ -68,6 +69,11 @@ pub struct Parameters {
 pub struct RequestError(#[from] TdError);
 
 impl RequestError {
+    pub(crate) fn definitely_rejected(&self) -> bool {
+        matches!(self.0, TdError::Td { code, .. } if code != 500 && code != 503)
+            || matches!(self.0, TdError::Encode(_))
+    }
+
     pub fn invalid_database_key(&self) -> bool {
         matches!(self.0, TdError::Td { code: 401, .. })
     }
@@ -92,6 +98,7 @@ impl Session {
         Self {
             client,
             views: Views::default(),
+            rounds: None,
         }
     }
 

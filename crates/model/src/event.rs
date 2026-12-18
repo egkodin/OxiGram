@@ -43,6 +43,8 @@ impl From<TdConnectionState> for ConnectionState {
 #[non_exhaustive]
 pub enum Event {
     Auth(auth::State),
+    /// A private, account-scoped source is ready to import into TDLib.
+    GenerateRound(crate::rounds::Generation),
     /// New terms of service the signed-in user has to accept.
     TermsUpdate {
         id: TermsId,
@@ -73,6 +75,9 @@ pub fn events(updates: tg::Updates) -> impl Stream<Item = Event> + Send {
 impl Event {
     fn from_update(update: Update) -> Option<Self> {
         Some(match update {
+            Update::FileGenerationStart(update) => Self::GenerateRound(
+                crate::rounds::Generation::new(update.generation_id, &update.conversion)?,
+            ),
             Update::AuthorizationState(update) => {
                 Self::Auth(auth::State::from(*update.authorization_state))
             }

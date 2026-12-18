@@ -41,4 +41,4 @@ pub use timeline::{
     history, message_actions, profile, saved_gifs, saved_tags, scheduled, search, send, send_files,
     sponsored, sticker_set, thread,
 };
-pub use transfers::{downloads, file, storage};
+pub use transfers::{downloads, file, rounds, storage};

@@ -33,7 +33,7 @@ use crate::dialogs::{
     is_sidebar_shown,
 };
 use crate::downloads::{DownloadsEvent, DownloadsView};
-use crate::history::{HistoryEvent, HistoryView, Placement};
+use crate::history::{HistoryEvent, HistoryView, Placement, Section};
 use crate::lang::tr;
 use crate::links;
 use crate::main_menu::{MainMenu, MenuAction};
@@ -41,7 +41,6 @@ use crate::player::Player;
 use crate::presence::Tracker;
 use crate::settings;
 use crate::{Layers, Store, px_of};
-use model::thread::Thread;
 
 actions!(main_view, [CancelSearch, CopySelection]);
 
@@ -237,15 +236,15 @@ impl MainView {
         self.show_history(history, window, cx);
     }
 
-    /// Shows a post's comments over the chat it came from.
-    fn open_thread(&mut self, start: Thread, window: &mut Window, cx: &mut Context<Self>) {
+    /// Keep the current history and its scroll position for Back.
+    fn open_section(&mut self, section: &Section, window: &mut Window, cx: &mut Context<Self>) {
         if let (Some(parent), Some(subscription)) =
             (self.history.take(), self._history_subscription.take())
         {
             self.parents.push((parent, subscription));
         }
         let (store, layers, focus) = (self.store.clone(), self.layers.clone(), self.focus.clone());
-        let history = cx.new(|cx| HistoryView::thread(store, layers, start, focus, window, cx));
+        let history = cx.new(|cx| HistoryView::section(store, layers, section, focus, window, cx));
         self.show_history(history, window, cx);
     }
 
@@ -255,26 +254,30 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self._history_subscription =
-            Some(
-                cx.subscribe_in(&history, window, |this, _, event, window, cx| match event {
-                    HistoryEvent::Close => this.close_chat(cx),
-                    HistoryEvent::Link(link) => {
-                        links::open(link.clone(), &this.link_targets(), window, cx)
+        self._history_subscription = Some(cx.subscribe_in(
+            &history,
+            window,
+            |this, source, event, window, cx| match event {
+                HistoryEvent::Close => this.close_chat(cx),
+                HistoryEvent::Link(link) => {
+                    links::open(link.clone(), &this.link_targets(), window, cx)
+                }
+                HistoryEvent::OpenSection(section) => {
+                    // An async lookup can finish after we left its parent.
+                    if this.history.as_ref() == Some(source) {
+                        this.open_section(section, window, cx);
                     }
-                    HistoryEvent::OpenThread(start) => {
-                        this.open_thread(start.as_ref().clone(), window, cx);
-                    }
-                    HistoryEvent::OpenChat(chat) => {
-                        let chat = *chat;
-                        this.dialogs
-                            .update(cx, |dialogs, cx| dialogs.select(chat, cx));
-                    }
-                    HistoryEvent::OpenProfile(chat) => {
-                        this.link_targets().open_profile(*chat, window, cx);
-                    }
-                }),
-            );
+                }
+                HistoryEvent::OpenChat(chat) => {
+                    let chat = *chat;
+                    this.dialogs
+                        .update(cx, |dialogs, cx| dialogs.select(chat, cx));
+                }
+                HistoryEvent::OpenProfile(chat) => {
+                    this.link_targets().open_profile(*chat, window, cx);
+                }
+            },
+        ));
         self.history = Some(history);
         cx.notify();
     }
@@ -299,6 +302,7 @@ impl MainView {
     /// goes back to the chat.
     fn close_chat(&mut self, cx: &mut Context<Self>) {
         if let Some((parent, subscription)) = self.parents.pop() {
+            parent.update(cx, |view, cx| view.refresh_forum(cx));
             self.history = Some(parent);
             self._history_subscription = Some(subscription);
             cx.notify();
