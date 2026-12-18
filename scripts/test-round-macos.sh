@@ -36,8 +36,14 @@ let jump = CommandLine.arguments.contains("--jump")
 captureQueue.async {
     var video = videoIn.copyNextSampleBuffer()
     var audio = audioIn.copyNextSampleBuffer()
+    var stalled = false
     while video != nil || audio != nil {
         if let frame = video, frame.presentationTimeStamp <= (audio?.presentationTimeStamp ?? .positiveInfinity) {
+            // Delay both callbacks without changing the source timestamps.
+            if jump && !stalled && frame.presentationTimeStamp.seconds >= 0.5 {
+                usleep(600000)
+                stalled = true
+            }
             let reset = jump && frame.presentationTimeStamp > .zero
             test.append(reset ? shifted(frame, seconds: 3600) : frame, isVideo: true)
             video = videoIn.copyNextSampleBuffer()
@@ -79,7 +85,7 @@ for args in ([], ['--jump']):
     assert audio['codec_name'] == 'aac'
     for track in (video, audio):
         assert abs(float(track['start_time'])) < 0.025
-        assert abs(float(track['duration']) - 2) < 0.035
+        assert abs(float(track['duration']) - 2) < 0.035, (args, track['codec_name'], track['duration'])
     assert all(float(p['duration_time']) < 0.023 for p in tracks['packets'] if p['codec_type'] == 'audio')
     print(f"Native round OK. Offline first frame after {delay:.3f}s, {1 + len(rest)//frame_size} previews.")
     output.unlink()

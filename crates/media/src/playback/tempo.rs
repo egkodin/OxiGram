@@ -2,7 +2,7 @@
 //! advancing the source clock by tempo only between grains. All scratch
 //! storage is allocated before the device callback starts.
 
-pub(crate) struct Tempo {
+pub(super) struct Tempo {
     channels: usize,
     hop: usize,
     overlap: usize,
@@ -15,7 +15,7 @@ pub(crate) struct Tempo {
 }
 
 impl Tempo {
-    pub(crate) fn new(rate: u32, channels: usize) -> Self {
+    pub(super) fn new(rate: u32, channels: usize) -> Self {
         let hop = (rate as usize / 50).max(1);
         let overlap = (hop / 3).max(1);
         Self {
@@ -31,7 +31,7 @@ impl Tempo {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         self.cursor = self.hop;
         self.blend = false;
         self.fraction = 0.;
@@ -88,7 +88,7 @@ impl Tempo {
 
     /// Returns consumed source frames. The caller retains the unconsumed
     /// suffix across callbacks and supplies zero outside the input.
-    pub(crate) fn render(
+    pub(super) fn render(
         &mut self,
         output: &mut [f32],
         available: usize,

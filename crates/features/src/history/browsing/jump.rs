@@ -10,7 +10,7 @@ use model::history::Page;
 use style::basic::ACTIVE_FADE_OUT_DURATION;
 use style::chat_helpers::HISTORY_TO_DOWN_SHOWN_AFTER;
 
-use crate::history::HistoryView;
+use crate::history::{HistoryEvent, HistoryView, Section};
 use crate::px_of;
 
 /// Where the list lands once the messages it waits for are shown.
@@ -79,15 +79,12 @@ impl HistoryView {
             cx.spawn(async move |this, cx| {
                 if let Ok(Some((topic, title))) = task.await {
                     let _ = this.update(cx, |this, cx| {
-                        let key = model::thread::Key {
+                        cx.emit(HistoryEvent::OpenSection(Section::Forum {
                             chat: this.chat,
-                            topic: Some(model::message::Topic::Forum(topic)),
-                        };
-                        cx.emit(crate::history::HistoryEvent::OpenForum(
-                            key,
+                            topic,
                             title,
-                            Some(id),
-                        ));
+                            target: Some(id),
+                        }));
                     });
                 }
             })

@@ -41,7 +41,7 @@ fn run() -> Result<(), String> {
                 "x86_64" => "x86_64",
                 other => return Err(format!("unsupported macOS architecture {other}")),
             };
-            let status = std::process::Command::new("xcrun")
+            let output = std::process::Command::new("xcrun")
                 .args([
                     "swiftc",
                     "-O",
@@ -52,10 +52,13 @@ fn run() -> Result<(), String> {
                 .arg(out_dir.join("swift-cache"))
                 .args(["macos/RoundCapture.swift", "-o"])
                 .arg(exe_dir.join("oxigram-camera"))
-                .status()
+                .output()
                 .map_err(|error| format!("building macOS camera helper: {error}"))?;
-            if !status.success() {
-                return Err(format!("swiftc failed: {status}"));
+            if !output.status.success() {
+                for line in String::from_utf8_lossy(&output.stderr).lines() {
+                    println!("cargo::warning={line}");
+                }
+                return Err(format!("swiftc failed: {}", output.status));
             }
         }
         "windows" => {}

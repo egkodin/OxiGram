@@ -4,13 +4,16 @@
 use std::future::Future;
 
 use futures::FutureExt as _;
-use td_api::functions::{GetMessageThread, GetMessageThreadHistory, GetSavedMessagesTopicHistory};
-use td_api::types::Messages;
+use td_api::enums::MessageSource;
+use td_api::functions::{
+    GetMessageThread, GetMessageThreadHistory, GetSavedMessagesTopicHistory, ViewMessages,
+};
+use td_api::types::{MessageSourceChatHistory, MessageSourceForumTopicHistory, Messages};
 
 use crate::history::{PAGE, Page};
 use crate::ids::{ChatId, MessageId};
 use crate::message::{Message, Replies, Topic};
-use crate::session::{RequestError, Session};
+use crate::session::{RequestError, Session, done};
 
 /// Which messages a history holds: a whole chat or one topic of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,6 +65,45 @@ pub struct ForumPage {
 }
 
 impl Session {
+    /// Tells TDLib the user saw `message` in the chat, which reads it and
+    /// its mention or reactions; nothing with `Views::Withhold`.
+    pub fn view_message(
+        &self,
+        chat: ChatId,
+        message: MessageId,
+    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+        self.view_messages(chat.into(), vec![message])
+    }
+
+    /// Tells TDLib the user sees `messages` in the chat's history, which
+    /// refreshes their views and reactions and reads them; nothing with
+    /// `Views::Withhold`.
+    pub fn view_messages(
+        &self,
+        key: Key,
+        messages: Vec<MessageId>,
+    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+        let request = (self.views() == crate::Views::Report).then(|| {
+            self.client().request(&ViewMessages {
+                chat_id: key.chat.0,
+                message_ids: messages.into_iter().map(|id| id.0).collect(),
+                source: Some(Box::new(match key.topic {
+                    Some(Topic::Forum(_)) => {
+                        MessageSource::ForumTopicHistory(MessageSourceForumTopicHistory {})
+                    }
+                    _ => MessageSource::ChatHistory(MessageSourceChatHistory {}),
+                })),
+                force_read: false,
+            })
+        });
+        async move {
+            match request {
+                Some(request) => done(request.await),
+                None => Ok(()),
+            }
+        }
+    }
+
     pub fn message_forum(
         &self,
         chat: ChatId,

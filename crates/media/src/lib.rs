@@ -3,9 +3,8 @@
 //! 32 kbit/s in an OGG file, with the 5-bit waveform Telegram shows; and
 //! played back on the chosen output. Videos decode through FFmpeg on a
 //! thread of their own (`video`), and so does the sound of music and
-//! videos (`audio`).
+//! videos (`playback`).
 
-mod audio;
 mod capture;
 mod decode;
 pub mod devices;
@@ -13,20 +12,17 @@ mod encode;
 mod hw;
 mod input;
 pub mod lottie;
-mod player;
+mod playback;
 mod resample;
 pub mod stream;
-mod tempo;
 mod video;
 mod waveform;
 
-pub use audio::{AudioError, AudioPlayer};
 pub use capture::{Progress, RecordError, Recorded, Recorder, Source, Stopping};
 pub use decode::{DecodeError, Decoded, PREDECODE_VOICE_SECONDS, decode};
 pub use devices::{PlayError, silence_output};
-pub use player::Player;
-pub use video::round_duration;
-pub use video::{Output, VideoDecoder, VideoError, VideoFrame, VideoInfo};
+pub use playback::{AudioError, AudioPlayer, Player};
+pub use video::{Output, VideoDecoder, VideoError, VideoFrame, VideoInfo, round_duration};
 
 /// The speeds the players take (`kSpeedMin`, `kSpeedMax` are 0.5 and 2.5;
 /// a little room on both sides).

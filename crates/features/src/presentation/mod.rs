@@ -9,3 +9,4 @@ pub(crate) mod lottie;
 pub(crate) mod message_presentation;
 pub(crate) mod ranked;
 pub(crate) mod status;
+pub(crate) mod swipe;

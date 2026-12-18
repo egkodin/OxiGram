@@ -1,5 +1,5 @@
 //! A forum opens on the list of topics. Each child owns its history key.
-use crate::history::{HistoryEvent, HistoryView, top_bar};
+use crate::history::{HistoryEvent, HistoryView, Section, top_bar};
 use crate::lang::{strings, tr};
 use crate::message_presentation::preview;
 use gpui::{
@@ -184,11 +184,12 @@ impl HistoryView {
                             .as_ref()
                             .and_then(|list| list.topics.iter().find(|t| t.id == id))
                         {
-                            let key = model::thread::Key {
+                            cx.emit(HistoryEvent::OpenSection(Section::Forum {
                                 chat: this.chat,
-                                topic: Some(model::message::Topic::Forum(id)),
-                            };
-                            cx.emit(HistoryEvent::OpenForum(key, topic.name.clone(), None));
+                                topic: id,
+                                title: topic.name.clone(),
+                                target: None,
+                            }));
                         }
                     })),
             );

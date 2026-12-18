@@ -1,5 +1,7 @@
-//! A post's comments (`ChatWidget` over a `RepliesList`): the thread in the
-//! discussion group, under the post it starts from and a divider.
+//! Child histories for forum topics and post discussions.
+
+mod forum;
+pub(in crate::history) use forum::Forum;
 
 use std::sync::Arc;
 
@@ -14,6 +16,17 @@ use crate::lang::plural_count;
 use crate::lang::{strings, tr};
 use crate::layers::Layers;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Section {
+    Comments(Box<Thread>),
+    Forum {
+        chat: model::ChatId,
+        topic: i32,
+        title: String,
+        target: Option<model::MessageId>,
+    },
+}
+
 /// What a thread shows over its replies.
 #[derive(Debug, Clone)]
 pub(in crate::history) struct ThreadHead {
@@ -24,20 +37,37 @@ pub(in crate::history) struct ThreadHead {
 }
 
 impl HistoryView {
-    pub(crate) fn thread(
+    pub(crate) fn section(
         store: Entity<Store>,
         layers: Entity<Layers>,
-        thread: Thread,
+        section: &Section,
         focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::new(store, layers, thread.key, focus, window, cx);
-        view.thread = Some(ThreadHead {
-            starters: thread.starters.into_iter().map(Arc::new).collect(),
-            count: thread.replies.map_or(0, |replies| replies.count),
-        });
-        view.sync(cx);
+        let key = match section {
+            Section::Comments(thread) => thread.key,
+            Section::Forum { chat, topic, .. } => model::thread::Key {
+                chat: *chat,
+                topic: Some(model::message::Topic::Forum(*topic)),
+            },
+        };
+        let mut view = Self::new(store, layers, key, focus, window, cx);
+        match section {
+            Section::Comments(thread) => {
+                view.thread = Some(ThreadHead {
+                    starters: thread.starters.iter().cloned().map(Arc::new).collect(),
+                    count: thread.replies.as_ref().map_or(0, |replies| replies.count),
+                });
+                view.sync(cx);
+            }
+            Section::Forum { title, target, .. } => {
+                view.forum_title = Some(title.clone());
+                if let Some(id) = target {
+                    view.jump_to(*id, cx);
+                }
+            }
+        }
         view
     }
 
@@ -115,7 +145,9 @@ impl HistoryView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |_, cx| match result {
-                Ok(thread) => cx.emit(HistoryEvent::OpenThread(Box::new(thread))),
+                Ok(thread) => cx.emit(HistoryEvent::OpenSection(Section::Comments(Box::new(
+                    thread,
+                )))),
                 Err(error) => tracing::warn!(%error, "opening comments failed"),
             });
         })

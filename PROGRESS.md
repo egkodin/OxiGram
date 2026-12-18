@@ -1,5 +1,12 @@
 # Progress
 
+## History and playback review (2026-12-18)
+
+- History owns topic-aware read requests and child navigation. An async response from a hidden parent cannot open a section over the active chat. Both players share the playback module. Seeking clears the sample queue and tempo overlap under one lock.
+- The macOS writer preserves continuous timestamps across delayed callbacks. The native fixture checks a device clock jump and a 600 ms callback stall together.
+- On macOS arm64, 426 tests passed across media, model, features and oxigram. Both optional FFmpeg camera tests and the two native scenarios passed. Six optional benchmark and database tests were skipped. Formatting and strict Clippy passed. Cargo still flags future incompatibility in block 0.1.6.
+- deslop-please reported zero findings for the workspace and the macOS, Linux and Windows configurations without allowlist changes. Linux and Windows were not built. Hardware capture and Telegram delivery remain unverified.
+
 ## Round capture startup (2026-12-18)
 
 - A device clock jump during startup reached the duration-limit branch before both tracks had arrived. The macOS helper now starts on a real video frame, measures the limit with the host clock and rebases discontinuous presentation times for each track. Brief audio backpressure no longer aborts capture.

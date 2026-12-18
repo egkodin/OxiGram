@@ -9,6 +9,7 @@ use browsing::{
     sponsored, thread_section, top_bar, unread,
 };
 use jiff::ZonedDateTime;
+pub(crate) use thread_section::Section;
 mod writing;
 use writing::{
     attach, drafts, drop_area, field_bar, schedule_box, send_files_box, send_menu, voice,
@@ -101,9 +102,8 @@ pub(crate) enum HistoryEvent {
     Close,
     /// A link in a message other than a spoiler, which reveals in place.
     Link(Link),
-    /// A post's comments, to show over this chat.
-    OpenForum(Key, String, Option<MessageId>),
-    OpenThread(Box<model::thread::Thread>),
+    /// A topic or discussion displayed over the current history.
+    OpenSection(Section),
     /// Another chat to open in place of this one.
     OpenChat(ChatId),
     /// The chat's profile (`Window::SessionController::showPeerInfo`).
@@ -173,8 +173,8 @@ pub(crate) struct HistoryView {
     pull: pull_next::Pull,
     gestures: gestures::ChatGestures,
     /// Set in a post's comments.
-    forum: Option<browsing::forum::Forum>,
-    pub(crate) forum_title: Option<String>,
+    forum: Option<thread_section::Forum>,
+    forum_title: Option<String>,
     thread: Option<thread_section::ThreadHead>,
     /// The ad after the last post, its item after the messages.
     ad: sponsored::Ad,
@@ -360,7 +360,7 @@ impl HistoryView {
             motions: reaction_motion::Motions::default(),
         };
         if key.topic.is_none() && view.store.read(cx).state().chats().is_forum(key.chat) {
-            view.forum = Some(browsing::forum::Forum::default());
+            view.forum = Some(thread_section::Forum::default());
             view.refresh_forum(cx);
             return view;
         }

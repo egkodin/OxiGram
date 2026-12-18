@@ -164,7 +164,7 @@ fn build_stream(
     let channels = usize::from(config.channels.max(1));
     let shared = Arc::clone(shared);
     let step = fixed(f64::from(RATE) / f64::from(config.sample_rate));
-    let mut tempo = crate::tempo::Tempo::new(config.sample_rate, channels);
+    let mut tempo = super::tempo::Tempo::new(config.sample_rate, channels);
     let mut expected = 0;
     let render = move |data: &mut [f32]| {
         data.fill(0.0);

@@ -49,9 +49,10 @@ private struct TrackClock {
                            duration: CMTime) -> CMTime? {
         let relative = source - origin
         var position = relative + offset
-        if abs((position - elapsed).seconds) > 0.5 {
-            // Callback delivery can be bursty while the encoder warms up.
-            // Continue a contiguous stream at the previous sample's end.
+        // A busy capture queue can deliver a continuous stream late. Rebasing
+        // it to callback time would insert an artificial gap in the file.
+        let continuous = last != nil && abs((position - next).seconds) < 0.25
+        if !continuous && abs((position - elapsed).seconds) > 0.5 {
             position = abs((next - elapsed).seconds) < 0.25 ? next : elapsed
             offset = position - relative
             log.notice("Rebased discontinuous input clock")
