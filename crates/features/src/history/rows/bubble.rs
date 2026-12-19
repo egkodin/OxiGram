@@ -88,6 +88,7 @@ pub(in crate::history) struct Item<'a> {
     pub reactions: Vec<reactions::Button>,
     /// The file row: one going up, or a document message's file.
     pub file: Option<crate::history::file_row::FileRow>,
+    pub transcription: Option<crate::history::transcription::Button>,
     /// A photo's, video's or album's pictures, once sent.
     pub photo: Option<crate::history::album::Pictures>,
     pub preview_photo: Option<crate::history::picture::Photo>,
@@ -398,8 +399,10 @@ fn bubble(item: &mut Item<'_>, out: bool, cx: &App) -> Div {
     // Before the file is taken: with one, only the caption shows.
     let body = text(item, out, cx);
     let has_caption = !caption(item.message).is_some_and(|caption| caption.text.is_empty());
+    let transcript = transcript_block(item, fg, has_caption, cx);
     // A file alone reaches the bubble's bottom, its status beside the time.
-    let is_file_alone = !has_caption && item.reactions.is_empty() && comments.is_none();
+    let is_file_alone =
+        transcript.is_none() && !has_caption && item.reactions.is_empty() && comments.is_none();
     let file = item.file.take().map(|file| {
         let place = crate::history::file_row::Place {
             id: item.message.id.0 as u64,
@@ -408,7 +411,7 @@ fn bubble(item: &mut Item<'_>, out: bool, cx: &App) -> Div {
             has_header,
             time_room: is_file_alone.then(|| time_room(item, out, cx)),
         };
-        crate::history::file_row::row(file, &place, cx)
+        crate::history::file_row::row(file, &place, item.transcription.take(), cx)
     });
     let id = item.message.id.0 as u64;
     let special = item
@@ -420,6 +423,7 @@ fn bubble(item: &mut Item<'_>, out: bool, cx: &App) -> Div {
         .children(name)
         .children(headers)
         .children(file)
+        .children(transcript)
         .children(special)
         .children(web_page(item, out, Placement::AboveText, cx))
         .when(shows_text, |this| {
@@ -623,6 +627,41 @@ pub(in crate::history) fn caption(message: &Message) -> Option<&FormattedText> {
 /// The message text in its font and color.
 pub(in crate::history) fn text_block(item: &Item<'_>, out: bool, fg: ColorId, cx: &App) -> Div {
     text_style(fg, cx).child(text(item, out, cx))
+}
+
+impl Item<'_> {
+    pub(in crate::history) fn visible_transcript(&self) -> Option<&model::message::Transcript> {
+        if self
+            .transcription
+            .as_ref()
+            .is_some_and(|button| button.collapsed())
+        {
+            return None;
+        }
+        self.message.content.transcript()
+    }
+}
+
+pub(in crate::history) fn transcript_block(
+    item: &Item<'_>,
+    fg: ColorId,
+    has_caption: bool,
+    cx: &App,
+) -> Option<Div> {
+    use model::message::Transcript;
+    let text = match item.visible_transcript()? {
+        Transcript::Pending(partial) => format!("{partial}…"),
+        Transcript::Ready(text) => text.clone(),
+        Transcript::Empty => tr(cx, key::oxigram_speech_empty).to_string(),
+        Transcript::Failed(reason) => crate::history::transcription::error_text(*reason, cx),
+    };
+    Some(
+        text_style(fg, cx)
+            .child(text)
+            .when(!has_caption && item.reactions.is_empty(), |block| {
+                block.pb(font_height(MSG_DATE_FONT))
+            }),
+    )
 }
 
 fn text_style(fg: ColorId, cx: &App) -> Div {

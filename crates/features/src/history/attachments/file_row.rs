@@ -197,7 +197,12 @@ pub(in crate::history) fn radial_arc(state: RadialState, fg: Hsla) -> AnyElement
 
 /// The row, its top on the bubble's unless a header is above it.
 // shortcut: a still arc; tdesktop spins it while the transfer runs.
-pub(in crate::history) fn row(file: FileRow, place: &Place, cx: &App) -> AnyElement {
+pub(in crate::history) fn row(
+    file: FileRow,
+    place: &Place,
+    transcription: Option<crate::history::transcription::Button>,
+    cx: &App,
+) -> AnyElement {
     let st = &MSG_FILE_LAYOUT;
     let [bg, radial, name_fg, status_fg] = colors(place.is_out, place.is_selected);
     let line = |text_font: style::typography::Font, fg: ColorId| {
@@ -226,7 +231,17 @@ pub(in crate::history) fn row(file: FileRow, place: &Place, cx: &App) -> AnyElem
             .child(line(SEMIBOLD_FONT, name_fg).child(name))
             .into_any_element(),
         Title::Waveform(waveform) => {
-            crate::history::waveform::element(waveform, place.is_out, place.is_selected, cx)
+            let bars =
+                crate::history::waveform::element(waveform, place.is_out, place.is_selected, cx);
+            div()
+                .flex()
+                .h_full()
+                .gap(px_of(style::chat::HISTORY_TRANSCRIBE_SKIP))
+                .child(div().flex_1().min_w_0().h_full().child(bars))
+                .children(
+                    transcription.map(|button| button.element(place.id, ColorRef::Palette(bg), cx)),
+                )
+                .into_any_element()
         }
     };
     let unread = file.is_unread.then(|| {

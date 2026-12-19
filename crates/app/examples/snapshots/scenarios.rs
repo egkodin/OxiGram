@@ -1067,6 +1067,28 @@ pub(super) fn scenarios() -> Vec<Scenario> {
                 )
                 .collect(),
         },
+        Scenario {
+            abilities: None,
+            others: Vec::new(),
+            setup: chats::events(),
+            steps: vec![("read-inbox-list", auth(State::Ready))],
+            clicks: vec![("read-inbox-before", MouseButton::Left, HIKING_ROW)],
+            drops: Vec::new(),
+            drags: Vec::new(),
+            scrolls: Vec::new(),
+            keys: vec![(
+                "read-inbox-after",
+                vec![Input::Apply(|| {
+                    Event::Chats(model::chats::Change::ReadInbox {
+                        chat: model::ChatId(-100),
+                        last_read: model::MessageId(40),
+                        unread_count: 0,
+                    })
+                })],
+            )],
+            folders: FoldersPlacement::Top,
+            histories: history::histories(),
+        },
         // Last: the night mode it switches on stays for later windows.
         Scenario {
             abilities: None,

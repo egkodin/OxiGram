@@ -53,3 +53,10 @@
 "oxigram_managed_proxy_forced" = "This launch forced the proxy on. Quit and open OxiGram normally to apply this setting.";
 "oxigram_managed_proxy_saving" = "Saving proxy preference…";
 "oxigram_managed_proxy_save_failed" = "Could not save the preference. The previous setting is unchanged.";
+
+// Speech recognition results from Telegram.
+"oxigram_speech_empty" = "Telegram returned no speech for this message.";
+"oxigram_speech_busy" = "Telegram couldn't finish the transcription. Tap →A to retry.";
+"oxigram_speech_unavailable" = "Telegram doesn't allow transcription for this message.";
+"oxigram_speech_premium" = "Telegram requires Premium to transcribe this message.";
+"oxigram_speech_error" = "Telegram couldn't transcribe this message (error {code}).";

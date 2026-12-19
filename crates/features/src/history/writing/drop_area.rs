@@ -1,5 +1,5 @@
 //! The zones over the chat while files are dragged in (`DragArea`): one
-//! for files, or for images a smaller one to send them as documents above
+//! for files, or for media a smaller one to send them as documents above
 //! a larger one to send them compressed. Dropping on a zone opens the send
 //! box that way.
 
@@ -20,7 +20,7 @@ use style::layers::BOX_RADIUS;
 use ui::{color, font, font_height, icon_size};
 
 use crate::history::HistoryView;
-use crate::history::attach::is_photo_path;
+use crate::history::attach::{Pasted, is_media_path};
 use crate::history::send_files_box::Compression;
 use crate::lang::tr;
 use crate::px_of;
@@ -30,8 +30,8 @@ use crate::px_of;
 enum Zones {
     /// One zone: they go as documents.
     Files,
-    /// All images: as documents above, compressed below.
-    Photos,
+    /// Photos and videos: as documents above, compressed below.
+    Media,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +59,7 @@ fn layout(zones: Zones, bounds: Bounds<Pixels>) -> Vec<(Zone, Bounds<Pixels>)> {
     };
     match zones {
         Zones::Files => vec![(Zone::Documents, zone(top, full))],
-        Zones::Photos => {
+        Zones::Media => {
             let smaller = (full / 3.0).floor();
             let fits = smaller
                 >= minimal_height() + icon_size(DRAG_ICON_FILES).height + px_of(DRAG_ICON_SKIP);
@@ -100,8 +100,8 @@ fn zone_at(zones: Zones, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Opt
 }
 
 fn zones_for(paths: &[PathBuf]) -> Zones {
-    if !paths.is_empty() && paths.iter().all(|path| is_photo_path(path)) {
-        Zones::Photos
+    if !paths.is_empty() && paths.iter().all(|path| is_media_path(path)) {
+        Zones::Media
     } else {
         Zones::Files
     }
@@ -142,7 +142,12 @@ impl HistoryView {
             Some(Zone::Compressed) => Compression::Compressed,
             None => return,
         };
-        self.confirm_files(paths.paths().to_vec(), compression, window, cx);
+        self.confirm_files(
+            Pasted::Files(paths.paths().to_vec()),
+            compression,
+            window,
+            cx,
+        );
     }
 
     /// The zones, while files are dragged over the chat.
@@ -186,14 +191,14 @@ fn texts(zones: Zones, zone: Zone) -> (i18n::Key, i18n::Key, Icon) {
             key::lng_drag_to_send_files,
             DRAG_ICON_FILES,
         ),
-        (Zones::Photos, Zone::Documents) => (
-            key::lng_drag_images_here,
+        (Zones::Media, Zone::Documents) => (
+            key::lng_drag_media_here,
             key::lng_drag_to_send_no_compression,
             DRAG_ICON_FILES,
         ),
-        (Zones::Photos, Zone::Compressed) => (
-            key::lng_drag_photos_here,
-            key::lng_drag_to_send_quick,
+        (Zones::Media, Zone::Compressed) => (
+            key::lng_drag_media_here,
+            key::lng_drag_to_send_media,
             DRAG_ICON_MEDIA,
         ),
     }
@@ -289,25 +294,25 @@ mod tests {
     #[test]
     fn images_get_a_third_for_documents_and_the_rest_compressed() {
         let tall = chat(920.0);
-        let zones = layout(Zones::Photos, tall);
+        let zones = layout(Zones::Media, tall);
         assert_eq!(zones[0].1.origin.y, px(10.0));
         assert_eq!(zones[0].1.size.height, px(300.0));
         assert_eq!(zones[1].1.origin.y, px(310.0));
         assert_eq!(zones[1].1.size.height, px(600.0));
         assert_eq!(
-            zone_at(Zones::Photos, tall, point(px(500.0), px(500.0))),
+            zone_at(Zones::Media, tall, point(px(500.0), px(500.0))),
             Some(Zone::Compressed)
         );
         // Between the zones' padding nothing takes the drop.
         assert_eq!(
-            zone_at(Zones::Photos, tall, point(px(500.0), px(310.0))),
+            zone_at(Zones::Media, tall, point(px(500.0), px(310.0))),
             None
         );
     }
 
     #[test]
     fn a_third_too_short_for_its_icon_gives_halves() {
-        let zones = layout(Zones::Photos, chat(620.0));
+        let zones = layout(Zones::Media, chat(620.0));
         assert_eq!(zones[0].1.size.height, px(300.0));
         assert_eq!(zones[1].1.size.height, px(300.0));
     }
@@ -318,7 +323,10 @@ mod tests {
             zones_for(&[PathBuf::from("a.png"), PathBuf::from("b.txt")]),
             Zones::Files
         );
-        assert_eq!(zones_for(&[PathBuf::from("a.JPG")]), Zones::Photos);
+        assert_eq!(
+            zones_for(&[PathBuf::from("a.JPG"), PathBuf::from("clip.MOV")]),
+            Zones::Media
+        );
         assert_eq!(layout(Zones::Files, chat(620.0)).len(), 1);
     }
 }

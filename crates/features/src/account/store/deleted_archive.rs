@@ -672,6 +672,7 @@ mod tests {
             content: Content::Voice {
                 caption: FormattedText::plain("one-time voice caption"),
                 note: Box::new(VoiceNote {
+                    transcript: None,
                     duration: 5,
                     waveform: Vec::new(),
                     file: File {
@@ -853,6 +854,7 @@ mod tests {
             Content::Voice {
                 caption: FormattedText::plain("voice caption"),
                 note: Box::new(VoiceNote {
+                    transcript: None,
                     duration: 7,
                     waveform: vec![1, 2, 3],
                     file: file.clone(),
@@ -865,6 +867,7 @@ mod tests {
                     ..Media::default()
                 }),
                 is_viewed: false,
+                transcript: None,
             },
             Content::Sticker {
                 emoji: "🙂".to_owned(),

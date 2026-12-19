@@ -169,7 +169,8 @@ pub(in crate::history) fn bubble(
     let has_header = name.is_some() || !headers.is_empty();
     let has_caption = bubble::caption(item.message).is_some_and(|caption| !caption.text.is_empty());
     let place = crate::history::location::lines(item.message, cx);
-    let has_below = has_caption || place.is_some() || !item.reactions.is_empty();
+    let has_transcript = item.visible_transcript().is_some();
+    let has_below = has_caption || has_transcript || place.is_some() || !item.reactions.is_empty();
     let comments = item.comments.take().map(|comments| {
         crate::history::comments::button(comments, item.message.id.0, item.is_selected, cx)
     });
@@ -212,22 +213,46 @@ pub(in crate::history) fn bubble(
             .children(name)
             .children(headers)
     });
-    // Media alone has no bubble behind it, nor its tail (`needsBubble`).
-    let frame = if has_header || has_below || comments.is_some() {
-        frame
+    // Keep the circle on the wallpaper when the transcript opens.
+    let (frame, below_frame) = if has_transcript && !has_header && comments.is_none() {
+        (
+            div().relative(),
+            frame.p_0().mt(px_of(MEDIA_IN_BUBBLE_SKIP)),
+        )
+    } else if has_header || has_below || comments.is_some() {
+        (frame, div())
     } else {
-        div().relative()
+        (div().relative(), div())
     };
+    let transcript = bubble::transcript_block(item, fg, has_caption, cx);
+    let transcription = item.transcription.take().map(|button| {
+        let accent = if out {
+            ColorId::MsgFileOutBg
+        } else {
+            ColorId::MsgFileInBg
+        };
+        div()
+            .absolute()
+            .top_0()
+            .when(out, |view| view.left_0())
+            .when(!out, |view| view.right_0())
+            .child(button.element(
+                item.message.id.0.cast_unsigned(),
+                bubble::palette(accent),
+                cx,
+            ))
+    });
     let picture = div()
         .relative()
         .child(album::mosaic(pictures, corners, item.is_selected, cx))
+        .children(transcription)
         .when(!has_below, |this| this.child(info_over(item, out, cx)));
     let below = has_below.then(|| {
         let room = bubble::info_content(item, out, InfoOn::Bubble, cx);
         let reactions = std::mem::take(&mut item.reactions);
-        div()
+        below_frame
             .relative()
-            .pt(px_of(if has_caption {
+            .pt(px_of(if has_caption || has_transcript {
                 MEDIA_CAPTION_SKIP
             } else if place.is_some() {
                 MEDIA_IN_BUBBLE_SKIP
@@ -237,6 +262,7 @@ pub(in crate::history) fn bubble(
             .pl(px_of(MSG_PADDING.left))
             .pr(px_of(MSG_PADDING.right))
             .pb(px_of(MSG_PADDING.bottom))
+            .children(transcript)
             .when(has_caption, |this| {
                 this.child(bubble::text_block(item, out, fg, cx))
             })
@@ -262,6 +288,7 @@ pub(in crate::history) fn bubble(
     frame
         .p_0()
         .w(width)
+        .min_w_0()
         .children(header)
         .child(picture)
         .children(below)

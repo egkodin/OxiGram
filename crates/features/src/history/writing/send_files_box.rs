@@ -68,12 +68,13 @@ impl Focusable for SendFilesBox {
 
 /// "Send an image", "Send a video file", "Send as a file", or how many
 /// images or files (`refreshTitleText`).
-fn title(files: &[Prepared], cx: &App) -> String {
-    let is_photo = |file: &Prepared| matches!(file.kind, AttachmentKind::Photo { .. });
+fn title(files: &[Prepared], compression: Compression, cx: &App) -> String {
+    let is_photo =
+        |file: &Prepared| matches!(file.kind_for(compression), AttachmentKind::Photo { .. });
     match files {
         [only] => tr(
             cx,
-            match only.kind {
+            match only.kind_for(compression) {
                 AttachmentKind::Photo { .. } => key::lng_send_image,
                 AttachmentKind::Video => key::lng_send_video,
                 AttachmentKind::File => key::lng_send_file,
@@ -107,14 +108,8 @@ impl SendFilesBox {
     fn send(&mut self, options: SendOptions, window: &mut Window, cx: &mut Context<Self>) {
         let attachments = self
             .files
-            .iter()
-            .map(|file| Attachment {
-                path: file.path.clone(),
-                kind: match self.compression {
-                    Compression::Compressed => file.kind,
-                    Compression::AsFiles => AttachmentKind::File,
-                },
-            })
+            .iter_mut()
+            .map(|file| file.attachment(self.compression))
             .collect();
         let caption = self.caption.read(cx).text().to_owned();
         self.close(window, cx);
@@ -133,7 +128,7 @@ impl SendFilesBox {
         let st = &DEFAULT_COMPOSE_FILES;
         if let AttachmentKind::Photo { .. } = file.kind {
             let size = px_of(ATTACH_PREVIEW_THUMB_LAYOUT.thumb_size);
-            return img(file.path.clone())
+            return img(file.preview().to_owned())
                 .flex_none()
                 .size(size)
                 .rounded(px_of(ROUND_RADIUS_SMALL))
@@ -298,7 +293,7 @@ impl Render for SendFilesBox {
         let (send, menu, cancel) = (cx.entity(), cx.entity(), cx.entity());
         BoxFrame::new("send-files-box", &DEFAULT_BOX)
             .width(px_of(BOX_WIDE_WIDTH))
-            .title(title(&self.files, cx))
+            .title(title(&self.files, self.compression, cx))
             .row(rows)
             .row(controls)
             .button(

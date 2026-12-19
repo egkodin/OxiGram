@@ -76,7 +76,9 @@ impl HistoryView {
         let (media, is_gif, shape) = match &message.content {
             Content::Video(media) => (media, false, Shape::Frame),
             Content::Animation(media) => (media, true, Shape::Frame),
-            Content::VideoNote { media, is_viewed } => {
+            Content::VideoNote {
+                media, is_viewed, ..
+            } => {
                 let is_unviewed = !is_viewed && !message.is_outgoing;
                 (&**media, false, Shape::Round { is_unviewed })
             }

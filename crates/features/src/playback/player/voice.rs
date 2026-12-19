@@ -83,6 +83,7 @@ mod tests {
         let content = Content::Voice {
             caption: Default::default(),
             note: Box::new(VoiceNote {
+                transcript: None,
                 duration: 1,
                 waveform: vec![],
                 file: model::file::File {

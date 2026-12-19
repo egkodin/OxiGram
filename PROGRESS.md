@@ -1,5 +1,33 @@
 # Progress
 
+## Round transcription recovery (2026-12-19)
+
+- TDLib resolves recognizeSpeech even for an error stored on the message. Read the updated result, retry temporary failures once after two seconds, and merge a missed final transcript without reverting playback state. Separate empty finals, limits, permission failures and unknown server codes.
+- Kept session independent of content by mapping TDLib request errors in the transcript module. The transcription control reads the history directly, avoiding a dependency on the composer.
+- Offline macOS arm64 scenario 175 showed a simulated timeout, partial text and final text on an incoming video note. Both synthetic native recording checks passed outside the sandbox. 274 features, 93 model and 6 localization tests passed with 3 ignored. Formatting, strict Clippy and deslop-please passed. Cargo still flags block 0.1.6 for future incompatibility.
+- The previous generic error discarded the server reason. Reproduction on a live account remains unverified. No Linux or Windows run.
+
+## Outgoing message alignment and video note transcription (2026-12-19)
+
+- Corner buttons overlay the history. Offline align-private snapshots showed the same outgoing edge before, during and after a mention badge. Scenario 151 retained the caption width in a narrow window.
+- Round video messages use the voice recognition request and preserve results when opened. Scenario 175 showed both button positions and toggled the saved result twice without playback.
+- macOS arm64 offline checks passed with 273 features and 91 model tests, 3 ignored. Formatting, strict Clippy, deslop-please and local app signature verification passed. Cargo still flags block 0.1.6 for future incompatibility. Live Telegram recognition and other platforms remain unverified.
+
+## Voice button, responsive attachments and read state (2026-12-19)
+
+- The button beside the waveform checks recognition permissions on demand. A saved transcript can be collapsed and reopened locally. Offline scenario 163 exercises both clicks without starting playback.
+- Photos, albums and hit targets scale with the bubble. Checked caption alignment on macOS at window widths of 660 and 970 logical pixels with scenarios 151 and 160.
+- A bottom-anchored GPUI list can report a logical top past the last item. Active-window paint bounds now determine visible messages, batched per frame. The read-inbox scenario cleared the separator and badge after a simulated ReadInbox event without scrolling.
+- On macOS arm64, 272 features tests and 3 notification tests passed. Three optional tests were ignored. Formatting, strict Clippy and deslop-please passed. No live account, Linux or Windows verification. Cargo continues to warn about block 0.1.6.
+
+## Attachment choice and voice transcription (2026-12-19)
+
+- Picker, paste and drop offer original documents or media for supported photos and videos. Large photos are resized off the UI thread. Only the submitted temporary file survives dismissal so TDLib can reopen it. Video mode uses the original stream.
+- The voice menu checks TDLib speech permissions. Content updates supply partial text, final text and errors below the waveform, separately from captions.
+- Deslop dependency change: session → transfers::rounds → session became session → session::rounds, with transfers → session. The public rounds path remains available.
+- On macOS arm64, `cargo test --locked -p model -p features --lib` passed 359 tests with 3 ignored. Formatting, strict Clippy for model, features and oxigram (all targets, runtime-shaders), and deslop-please for aarch64-apple-darwin passed. Cargo warns about future compatibility of block 0.1.6.
+- Local development bundle signature and version checked with the existing TDLib 1.8.69 runtime and Homebrew FFmpeg. Live delivery, recognition, Linux and Windows remain unverified.
+
 ## Round-video review fixes (2026-12-18)
 
 - Windows capture discovers DirectShow devices and uses the FFmpeg/OpenH264 runtime packaged with the standalone application. Device enumeration and process startup run off the UI thread after the hold gesture.

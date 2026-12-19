@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::{ClipboardEntry, ClipboardItem, Context, ImageFormat, PathPromptOptions, Window};
 use i18n::key;
-use model::send_files::AttachmentKind;
+use image::ImageDecoder as _;
+use model::send_files::{Attachment, AttachmentKind};
 
 use crate::history::HistoryView;
 use crate::history::send_files_box::Compression;
@@ -19,13 +20,14 @@ const PHOTO_SIDES_LIMIT: u32 = 10_000;
 /// The longer side may be at most this many times the shorter
 /// (`ValidateThumbDimensions`).
 const PHOTO_RATIO_LIMIT: u32 = 20;
-const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp"];
+const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp", "tif", "tiff"];
 // shortcut: by extension; tdesktop asks the video decoder, which comes in M5.
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "m4v"];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::history) struct Prepared {
-    pub path: PathBuf,
+    path: PathBuf,
+    pasted: Option<tempfile::TempPath>,
+    photo: Option<tempfile::TempPath>,
     pub name: String,
     pub size: u64,
     /// How it goes when compressed; files go as files either way.
@@ -38,34 +40,93 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Whether `path` names an image that may go as a photo, by its name only,
-/// as the drop zones need while dragging.
-pub(in crate::history) fn is_photo_path(path: &Path) -> bool {
-    PHOTO_EXTENSIONS.contains(&extension(path).as_str())
+pub(in crate::history) fn is_media_path(path: &Path) -> bool {
+    let ext = extension(path);
+    PHOTO_EXTENSIONS.contains(&ext.as_str()) || VIDEO_EXTENSIONS.contains(&ext.as_str())
 }
 
-fn is_valid_photo(width: u32, height: u32) -> bool {
-    width > 0
-        && height > 0
-        && width.saturating_add(height) <= PHOTO_SIDES_LIMIT
-        && width <= height.saturating_mul(PHOTO_RATIO_LIMIT)
-        && height <= width.saturating_mul(PHOTO_RATIO_LIMIT)
-}
-
-/// A photo when the server takes it as one, a video by its extension,
-/// else a file.
-fn kind_of(path: &Path, size: u64) -> AttachmentKind {
-    let extension = extension(path);
-    if is_photo_path(path) && size <= PHOTO_SIZE_LIMIT {
-        if let Ok((width, height)) = image::image_dimensions(path)
-            && is_valid_photo(width, height)
-        {
-            return AttachmentKind::Photo { width, height };
-        }
-    } else if VIDEO_EXTENSIONS.contains(&extension.as_str()) {
-        return AttachmentKind::Video;
+impl Prepared {
+    pub fn preview(&self) -> &Path {
+        self.photo.as_deref().unwrap_or(&self.path)
     }
-    AttachmentKind::File
+
+    pub fn kind_for(&self, compression: Compression) -> AttachmentKind {
+        match compression {
+            Compression::Compressed => self.kind,
+            Compression::AsFiles => AttachmentKind::File,
+        }
+    }
+
+    pub fn attachment(&mut self, compression: Compression) -> Attachment {
+        let kind = self.kind_for(compression);
+        let source = if matches!(kind, AttachmentKind::Photo { .. }) && self.photo.is_some() {
+            &mut self.photo
+        } else {
+            &mut self.pasted
+        };
+        // TDLib may reopen the submitted file after sendMessage returns.
+        // Unused alternatives and cancelled pastes are removed on drop.
+        let path = if let Some(temp) = source {
+            temp.disable_cleanup(true);
+            temp.to_path_buf()
+        } else {
+            self.path.clone()
+        };
+        Attachment { path, kind }
+    }
+
+    fn prepare_media(&mut self) {
+        let ext = extension(&self.path);
+        if VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+            self.kind = AttachmentKind::Video;
+        } else if PHOTO_EXTENSIONS.contains(&ext.as_str())
+            && let Ok((width, height)) = image::image_dimensions(&self.path)
+            && width.min(height) > 0
+            && width.max(height) <= width.min(height).saturating_mul(PHOTO_RATIO_LIMIT)
+        {
+            if matches!(ext.as_str(), "jpg" | "jpeg" | "png")
+                && self.size <= PHOTO_SIZE_LIMIT
+                && width.saturating_add(height) <= PHOTO_SIDES_LIMIT
+            {
+                self.kind = AttachmentKind::Photo { width, height };
+            } else if let Ok((photo, kind)) = scaled_photo(&self.path) {
+                self.photo = Some(photo);
+                self.kind = kind;
+            }
+        }
+    }
+}
+
+fn scaled_photo(path: &Path) -> image::ImageResult<(tempfile::TempPath, AttachmentKind)> {
+    let reader = image::ImageReader::open(path)?;
+    let mut decoder = reader.into_decoder()?;
+    image::Limits::default().reserve(decoder.total_bytes())?;
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    if image.width().max(image.height()) > 1920 {
+        image = image.resize(1920, 1920, image::imageops::FilterType::Triangle);
+    }
+    if image.color().has_alpha() {
+        let mut opaque =
+            image::RgbaImage::from_pixel(image.width(), image.height(), image::Rgba([255; 4]));
+        image::imageops::overlay(&mut opaque, &image.into_rgba8(), 0, 0);
+        image = image::DynamicImage::ImageRgba8(opaque);
+    }
+    let rgb = image.into_rgb8();
+    let mut file = tempfile::Builder::new()
+        .prefix("oxigram-")
+        .suffix(".jpg")
+        .tempfile()?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 87).encode_image(&rgb)?;
+    if file.as_file().metadata()?.len() > PHOTO_SIZE_LIMIT {
+        return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge).into());
+    }
+    let (width, height) = rgb.dimensions();
+    Ok((
+        file.into_temp_path(),
+        AttachmentKind::Photo { width, height },
+    ))
 }
 
 /// The regular files among `paths`, read from disk; call it off the main
@@ -82,12 +143,16 @@ fn prepare(paths: Vec<PathBuf>) -> Vec<Prepared> {
                 return None;
             }
             let name = path.file_name()?.to_string_lossy().into_owned();
-            Some(Prepared {
-                kind: kind_of(&path, metadata.len()),
+            let mut file = Prepared {
+                kind: AttachmentKind::File,
+                pasted: None,
+                photo: None,
                 name,
                 size: metadata.len(),
                 path,
-            })
+            };
+            file.prepare_media();
+            Some(file)
         })
         .collect()
 }
@@ -134,17 +199,26 @@ fn image_extension(format: ImageFormat) -> &'static str {
     }
 }
 
-/// Writes a pasted image where TDLib can upload it from.
-// shortcut: the files stay in the temp folder for the system to clear; tdesktop uploads from memory.
-fn save_pasted(bytes: &[u8], extension: &str) -> std::io::Result<PathBuf> {
-    let folder = std::env::temp_dir().join("oxigram-pasted");
-    std::fs::create_dir_all(&folder)?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let path = folder.join(format!("image-{stamp}.{extension}"));
-    std::fs::write(&path, bytes)?;
-    Ok(path)
+impl Pasted {
+    fn prepare(self) -> std::io::Result<Vec<Prepared>> {
+        use std::io::Write as _;
+        match self {
+            Self::Files(paths) => Ok(prepare(paths)),
+            Self::Image { bytes, extension } => {
+                let mut file = tempfile::Builder::new()
+                    .prefix("image-")
+                    .suffix(&format!(".{extension}"))
+                    .tempfile()?;
+                file.write_all(&bytes)?;
+                let path = file.into_temp_path();
+                let mut files = prepare(vec![path.to_path_buf()]);
+                if let Some(first) = files.first_mut() {
+                    first.pasted = Some(path);
+                }
+                Ok(files)
+            }
+        }
+    }
 }
 
 impl HistoryView {
@@ -167,7 +241,7 @@ impl HistoryView {
             };
             // The view is gone once its chat closed.
             let _ = this.update_in(cx, |this, window, cx| {
-                this.confirm_files(paths, Compression::Compressed, window, cx);
+                this.confirm_files(Pasted::Files(paths), Compression::Compressed, window, cx);
             });
         })
         .detach();
@@ -182,33 +256,26 @@ impl HistoryView {
         let Some(pasted) = cx.read_from_clipboard().as_ref().and_then(pasted) else {
             return false;
         };
-        let paths = match pasted {
-            Pasted::Files(paths) => paths,
-            Pasted::Image { bytes, extension } => match save_pasted(&bytes, extension) {
-                Ok(path) => vec![path],
-                Err(error) => {
-                    tracing::warn!(%error, "cannot keep the pasted image");
-                    return true;
-                }
-            },
-        };
-        self.confirm_files(paths, Compression::Compressed, window, cx);
+        self.confirm_files(pasted, Compression::Compressed, window, cx);
         true
     }
 
-    /// Reads `paths` off the main thread, then asks how to send them.
+    /// Prepares the attachments off the main thread, then asks how to send them.
     pub(in crate::history) fn confirm_files(
         &mut self,
-        paths: Vec<PathBuf>,
+        input: Pasted,
         compression: Compression,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let task = cx
             .background_executor()
-            .spawn(async move { prepare(paths) });
+            .spawn(async move { input.prepare() });
         cx.spawn_in(window, async move |this, cx| {
-            let prepared = task.await;
+            let Ok(prepared) = task.await else {
+                tracing::warn!("cannot keep the pasted image");
+                return;
+            };
             if prepared.is_empty() {
                 return;
             }
@@ -226,11 +293,78 @@ mod tests {
     use super::*;
 
     #[test]
-    fn photos_keep_within_the_servers_sides_and_ratio() {
-        assert!(is_valid_photo(1280, 960));
-        assert!(!is_valid_photo(0, 10));
-        assert!(!is_valid_photo(6000, 5000));
-        assert!(!is_valid_photo(2100, 100));
+    fn oversized_paste_has_both_send_modes() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let original = dir.path().join("paste.png");
+        image::RgbImage::new(40, 30).save(&original)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&original)?
+            .set_len(PHOTO_SIZE_LIMIT + 1)?;
+        let mut files = prepare(vec![original.clone()]);
+        let file = &mut files[0];
+        let copy = file.preview().to_owned();
+        assert_ne!(copy, original);
+        assert!(copy.metadata()?.len() <= PHOTO_SIZE_LIMIT);
+        assert_eq!(image::image_dimensions(&copy)?, (40, 30));
+        assert_eq!(
+            file.attachment(Compression::AsFiles),
+            Attachment {
+                path: original.clone(),
+                kind: AttachmentKind::File
+            }
+        );
+        assert_eq!(original.metadata()?.len(), PHOTO_SIZE_LIMIT + 1);
+        drop(files);
+        assert!(!copy.exists());
+
+        let mut files = prepare(vec![original]);
+        let photo = files[0].attachment(Compression::Compressed);
+        drop(files);
+        assert_eq!(
+            photo.kind,
+            AttachmentKind::Photo {
+                width: 40,
+                height: 30
+            }
+        );
+        assert_eq!(image::image_dimensions(&photo.path)?, (40, 30));
+        std::fs::remove_file(photo.path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn panoramas_stay_documents_and_large_dimensions_are_scaled() -> image::ImageResult<()> {
+        let dir = tempfile::tempdir()?;
+        let wide = dir.path().join("wide.png");
+        let large = dir.path().join("large.png");
+        image::RgbImage::new(210, 10).save(&wide)?;
+        image::RgbImage::new(9600, 480).save(&large)?;
+        let files = prepare(vec![wide, large]);
+        assert_eq!(files[0].kind, AttachmentKind::File);
+        assert_eq!(
+            files[1].kind,
+            AttachmentKind::Photo {
+                width: 1920,
+                height: 96
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cancelling_a_paste_removes_its_source() -> std::io::Result<()> {
+        let files = Pasted::Image {
+            bytes: vec![1, 2],
+            extension: "png",
+        }
+        .prepare()?;
+        let path = files[0].path.clone();
+        assert_eq!(files[0].kind, AttachmentKind::File);
+        assert!(path.exists());
+        drop(files);
+        assert!(!path.exists());
+        Ok(())
     }
 
     #[test]
@@ -259,7 +393,7 @@ mod tests {
         std::fs::write(&text, "hello").expect("the temp dir is writable");
         let video = dir.join("clip.mp4");
         std::fs::write(&video, "x").expect("the temp dir is writable");
-        let prepared = prepare(vec![photo, text, video, dir.clone(), dir.join("missing")]);
+        let mut prepared = prepare(vec![photo, text, video, dir.clone(), dir.join("missing")]);
         let kinds: Vec<_> = prepared
             .iter()
             .map(|file| (file.name.as_str(), file.kind))
@@ -279,6 +413,12 @@ mod tests {
             ]
         );
         assert_eq!(prepared[1].size, 5);
+        let video = &mut prepared[2];
+        let media = video.attachment(Compression::Compressed);
+        let document = video.attachment(Compression::AsFiles);
+        assert_eq!(media.path, document.path);
+        assert_eq!(media.kind, AttachmentKind::Video);
+        assert_eq!(document.kind, AttachmentKind::File);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

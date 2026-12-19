@@ -3,6 +3,8 @@
 //! click on it seeks; below, the length or the time played, with a dot
 //! until someone listened.
 
+pub(in crate::history) mod transcription;
+
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;

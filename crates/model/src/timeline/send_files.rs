@@ -327,6 +327,24 @@ mod tests {
     };
 
     #[test]
+    fn document_mode_disables_automatic_media_detection() {
+        let InputMessageContent::InputMessageDocument(message) =
+            content(&attachment(AttachmentKind::File), None)
+        else {
+            panic!("expected a document");
+        };
+        assert!(message.document.disable_content_type_detection);
+        assert!(matches!(
+            content(&attachment(AttachmentKind::Video), None),
+            InputMessageContent::InputMessageVideo(_)
+        ));
+        assert!(matches!(
+            content(&attachment(PHOTO), None),
+            InputMessageContent::InputMessagePhoto(_)
+        ));
+    }
+
+    #[test]
     fn albums_split_by_kind_and_at_ten() {
         let mut list: Vec<_> = (0..12).map(|_| attachment(PHOTO)).collect();
         list.push(attachment(AttachmentKind::Video));

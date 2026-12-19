@@ -17266,6 +17266,16 @@ oxigram_proxy_stopped_detail
 Restart OxiGram to reconnect all accounts through the proxy.
 oxigram_settings_title
 OxiGram settings
+oxigram_speech_busy
+Telegram couldn't finish the transcription. Tap →A to retry.
+oxigram_speech_empty
+Telegram returned no speech for this message.
+oxigram_speech_error
+Telegram couldn't transcribe this message (error {code}).
+oxigram_speech_premium
+Telegram requires Premium to transcribe this message.
+oxigram_speech_unavailable
+Telegram doesn't allow transcription for this message.
 oxigram_update_available
 OxiGram {version} is available
 oxigram_update_detail
