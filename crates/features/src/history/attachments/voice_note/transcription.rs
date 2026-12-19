@@ -8,20 +8,22 @@ use gpui::{
 };
 use i18n::key;
 use model::message::{Content, Message, SpeechError, Transcript};
-use model::{ChatId, MessageId, Session};
+use model::{ChatId, ClientId, MessageId, Session};
 use style::chat::{HISTORY_TRANSCRIBE_RADIUS, HISTORY_TRANSCRIBE_SIZE};
 use style::chat_style as icons;
 use style::color::ColorRef;
 
-use crate::history::{HistoryView, OnClick, TOAST_DURATION};
+use crate::history::{HistoryView, OnClick};
 use crate::lang::{tr, tr_with};
 use crate::px_of;
 use crate::store::spawn;
 
+type RequestKey = (ClientId, ChatId, MessageId);
+
 #[derive(Default)]
 pub(in crate::history) struct State {
-    collapsed: HashSet<MessageId>,
-    requesting: HashSet<MessageId>,
+    collapsed: HashSet<RequestKey>,
+    requesting: HashSet<RequestKey>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,7 +35,7 @@ enum Action {
 }
 
 impl State {
-    fn action(&self, id: MessageId, transcript: Option<&Transcript>) -> Action {
+    fn action(&self, id: RequestKey, transcript: Option<&Transcript>) -> Action {
         if matches!(transcript, Some(Transcript::Pending(_))) {
             Action::Wait
         } else if transcript.is_none_or(Transcript::can_retry) {
@@ -112,7 +114,10 @@ impl HistoryView {
             return None;
         }
         let id = message.id;
-        let action = self.transcriptions.action(id, message.content.transcript());
+        let key = (self.store.read(cx).session().client_id(), self.chat, id);
+        let action = self
+            .transcriptions
+            .action(key, message.content.transcript());
         let weak = cx.weak_entity();
         Some(Button {
             action,
@@ -122,9 +127,9 @@ impl HistoryView {
                     Action::Wait => (),
                     Action::Collapse | Action::Expand => {
                         if action == Action::Collapse {
-                            this.transcriptions.collapsed.insert(id);
+                            this.transcriptions.collapsed.insert(key);
                         } else {
-                            this.transcriptions.collapsed.remove(&id);
+                            this.transcriptions.collapsed.remove(&key);
                         }
                         if let Some(index) = this.shown.iter().position(|message| message.id == id)
                         {
@@ -138,12 +143,14 @@ impl HistoryView {
     }
 
     pub(in crate::history) fn transcribe(&mut self, id: MessageId, cx: &mut Context<Self>) {
-        if !self.transcriptions.requesting.insert(id) {
+        let session = self.store.read(cx).session().clone();
+        let chat = self.chat;
+        let client = session.client_id();
+        let key = (client, chat, id);
+        if !self.transcriptions.requesting.insert(key) {
             return;
         }
         cx.notify();
-        let session = self.store.read(cx).session().clone();
-        let chat = self.chat;
         let executor = cx.background_executor().clone();
         let request = spawn(
             async move {
@@ -160,11 +167,11 @@ impl HistoryView {
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |this, cx| {
-                this.transcriptions.requesting.remove(&id);
-                cx.notify();
-                if this.chat != chat {
+                this.transcriptions.requesting.remove(&key);
+                if this.chat != chat || this.store.read(cx).session().client_id() != client {
                     return;
                 }
+                cx.notify();
                 let Some(current) = this
                     .store
                     .read(cx)
@@ -175,38 +182,29 @@ impl HistoryView {
                     return;
                 };
                 if !eligible(current)
-                    || matches!(current.content.transcript(), Some(Transcript::Ready(_)))
+                    || matches!(
+                        current.content.transcript(),
+                        Some(Transcript::Ready(_) | Transcript::Empty)
+                    )
                 {
                     return;
                 }
-                match result {
-                    Ok(Some(transcript)) => {
-                        if let Some(content) = current.content.with_completed_transcript(transcript)
-                        {
-                            this.store.update(cx, |store, cx| {
-                                store.apply(
-                                    model::Event::Chats(model::chats::Change::MessageContent {
-                                        chat,
-                                        message: id,
-                                        content: Box::new(content),
-                                    }),
-                                    cx,
-                                );
-                            });
-                        }
-                    }
-                    Ok(None) => (),
-                    Err(reason) => {
-                        let text = error_text(reason, cx);
-                        this.layers.update(cx, |layers, cx| {
-                            layers.show_toast(
-                                text.into(),
-                                &style::widgets::DEFAULT_TOAST,
-                                TOAST_DURATION,
-                                cx,
-                            );
-                        });
-                    }
+                let transcript = match result {
+                    Ok(Some(transcript)) => transcript,
+                    Ok(None) => return,
+                    Err(reason) => Transcript::Failed(reason),
+                };
+                if let Some(content) = current.content.with_completed_transcript(transcript) {
+                    this.store.update(cx, |store, cx| {
+                        store.apply(
+                            model::Event::Chats(model::chats::Change::MessageContent {
+                                chat,
+                                message: id,
+                                content: Box::new(content),
+                            }),
+                            cx,
+                        );
+                    });
                 }
             });
         })
@@ -233,7 +231,9 @@ async fn recognize(
         };
     };
     match fresh.content.transcript() {
-        Some(text @ (Transcript::Ready(_) | Transcript::Empty)) => Ok(Some(text.clone())),
+        Some(text @ (Transcript::Ready(_) | Transcript::Empty | Transcript::Failed(_))) => {
+            Ok(Some(text.clone()))
+        }
         _ if !ability.can_recognize_speech => Err(SpeechError::Unavailable),
         other => Ok(other.cloned()),
     }
@@ -291,21 +291,28 @@ mod tests {
     #[test]
     fn showing_a_saved_transcript_does_not_request_it_again() {
         let mut state = State::default();
-        let id = MessageId(1);
+        let id = (ClientId(1), ChatId(1), MessageId(1));
         let text = Transcript::Ready("Example".into());
         assert_eq!(state.action(id, Some(&text)), Action::Collapse);
         state.collapsed.insert(id);
         assert_eq!(state.action(id, Some(&text)), Action::Expand);
-        assert_eq!(state.action(MessageId(2), Some(&text)), Action::Collapse);
+        assert_eq!(
+            state.action((id.0, id.1, MessageId(2)), Some(&text)),
+            Action::Collapse
+        );
     }
 
     #[test]
     fn pending_requests_cannot_be_submitted_twice_and_errors_can_retry() {
         let mut state = State::default();
-        let id = MessageId(1);
+        let id = (ClientId(1), ChatId(1), MessageId(1));
         assert_eq!(state.action(id, None), Action::Request);
         state.requesting.insert(id);
         assert_eq!(state.action(id, None), Action::Wait);
+        assert_eq!(
+            state.action((ClientId(2), id.1, id.2), None),
+            Action::Request
+        );
         state.requesting.remove(&id);
         assert_eq!(
             state.action(id, Some(&Transcript::Pending(String::new()))),

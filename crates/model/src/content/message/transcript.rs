@@ -45,7 +45,9 @@ impl super::Content {
     /// Repair a missed final update without reverting playback state or an edited caption.
     #[must_use]
     pub fn with_completed_transcript(&self, result: Transcript) -> Option<Self> {
-        if !matches!(result, Transcript::Ready(_) | Transcript::Empty)
+        if matches!(result, Transcript::Pending(_))
+            || (matches!(self.transcript(), Some(Transcript::Empty))
+                && matches!(result, Transcript::Failed(_)))
             || matches!(self.transcript(), Some(Transcript::Ready(_)))
             || self.transcript() == Some(&result)
         {
@@ -112,6 +114,27 @@ mod tests {
                 .with_completed_transcript(Transcript::Pending(String::new()))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn lost_update_reconciles_terminal_error_but_not_over_a_newer_success() {
+        let pending = super::super::Content::VideoNote {
+            media: Box::default(),
+            is_viewed: true,
+            transcript: Some(Transcript::Pending("part".into())),
+        };
+        let failure = Transcript::Failed(SpeechError::Temporary);
+        assert_eq!(
+            pending
+                .with_completed_transcript(failure.clone())
+                .unwrap()
+                .transcript(),
+            Some(&failure)
+        );
+        for success in [Transcript::Empty, Transcript::Ready("done".into())] {
+            let fresh = pending.with_completed_transcript(success).unwrap();
+            assert!(fresh.with_completed_transcript(failure.clone()).is_none());
+        }
     }
 
     #[test]

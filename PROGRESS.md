@@ -1,5 +1,11 @@
 # Progress
 
+## PR 6: attachment lifetime, memory and transcript recovery (2026-12-19)
+
+- The send dialog reads headers, not pixels. Only a confirmed media send may convert a photo, off the UI thread, under a shared conversion budget. Large or animated WebP files that cannot be sent safely as photos stay documents. The chooser uses a file icon rather than decoding the original for a thumbnail.
+- Clipboard sources and converted JPEGs use anonymous temporary files. Account-local generated-file imports own submitted data, resume after interruptions, and remove their copy after acknowledgement or definitive rejection; originals are never removed.
+- Final speech recognition errors now replace pending state on the same account and chat without overwriting successful text. Offline fixtures cover cancelled/failed staging, bounded photo selection, a two-frame WebP and a missed recognition update. Live Telegram delivery and whole-app memory under a real account were not measured.
+
 ## Round transcription recovery (2026-12-19)
 
 - TDLib resolves recognizeSpeech even for an error stored on the message. Read the updated result, retry temporary failures once after two seconds, and merge a missed final transcript without reverting playback state. Separate empty finals, limits, permission failures and unknown server codes.
