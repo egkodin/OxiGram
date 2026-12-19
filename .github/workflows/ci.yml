@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a signed release from protected main
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
@@ -174,6 +179,42 @@ jobs:
           path: ${{ steps.package.outputs.executable }}
           archive: false
           if-no-files-found: error
+      - name: Package verified release ZIP
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.actor == 'egkodin'
+        env:
+          PUBLISHER_PUBLIC_KEY: ${{ vars.OXIGRAM_UPDATE_PUBLIC_KEYS }}
+        run: |
+          bash scripts/make-release-zip.sh dist release-zips
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.actor == 'egkodin'
+        with:
+          name: release-zip-${{ runner.os }}
+          path: release-zips/*.zip
+          if-no-files-found: error
       - run: cargo doc --locked --workspace $FEATURES --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+
+  publish:
+    name: Sign and publish release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.actor == 'egkodin' && github.triggering_actor == 'egkodin'
+    needs: [checks, dependency-policy, dependency-audit, build]
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-zip-*
+          path: release-zips
+          merge-multiple: true
+      - name: Sign, check and publish ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHER_PUBLIC_KEY: ${{ vars.OXIGRAM_UPDATE_PUBLIC_KEYS }}
+          PUBLISHER_PRIVATE_KEY: ${{ secrets.OXIGRAM_RELEASE_SIGNER }}
+        run: bash scripts/publish-signed-release.sh release-zips
