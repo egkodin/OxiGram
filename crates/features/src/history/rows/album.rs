@@ -127,7 +127,6 @@ impl HistoryView {
     }
 
     /// The album's pictures in their mosaic, downloading each.
-    // shortcut: the mosaic keeps its 430 px in a narrower history; with the photo's own narrowing.
     pub(in crate::history) fn album(
         &mut self,
         rows: Range<usize>,
@@ -198,63 +197,70 @@ pub(in crate::history) fn mosaic(
     is_selected: bool,
     cx: &App,
 ) -> AnyElement {
-    let parts =
-        pictures.parts.into_iter().map(|mut part| {
-            let rect = part.placed.rect;
-            let corners = part_corners(part.placed.sides, corners);
-            let video = part.photo.video.take().map(|video| {
+    // The row may shrink below the preferred media width after flex layout.
+    // Keep every tile and its hit target in the same coordinate system.
+    let width = px_of(Px(pictures.width));
+    let height = px_of(Px(pictures.height));
+    let x = |n| gpui::relative(px_of(Px(n)) / width);
+    let y = |n| gpui::relative(px_of(Px(n)) / height);
+    let parts = pictures.parts.into_iter().map(|mut part| {
+        let rect = part.placed.rect;
+        let corners = part_corners(part.placed.sides, corners);
+        let video =
+            part.photo.video.take().map(|video| {
                 crate::history::video::overlays(video, part.id, corners, is_selected, cx)
             });
-            let open = part.photo.open.take().map(|on_click| {
-                div()
-                    .id(("photo-open", part.id.unsigned_abs()))
-                    .absolute()
-                    .inset_0()
-                    .cursor_pointer()
-                    .on_click(move |event, window, cx| {
-                        cx.stop_propagation();
-                        on_click(event, window, cx);
-                    })
-            });
-            let spoiler = part
-                .photo
-                .spoiler
-                .take()
-                .map(|on_click| crate::history::spoiler::cover(on_click, part.id));
-            let once = part
-                .photo
-                .once
-                .take()
-                .map(|kind| crate::history::view_once::fire(kind, is_selected, cx));
-            let map =
-                part.photo.map.take().map(|url| {
-                    crate::history::location::pin(url, part.id, (rect.width, rect.height))
-                });
-            let tint = is_selected.then(|| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(color(cx, bubble::palette(ColorId::MsgSelectOverlay)))
-                    .map(|this| picture::rounded(this, corners))
-            });
+        let open = part.photo.open.take().map(|on_click| {
+            div()
+                .id(("photo-open", part.id.unsigned_abs()))
+                .absolute()
+                .inset_0()
+                .cursor_pointer()
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_click(event, window, cx);
+                })
+        });
+        let spoiler = part
+            .photo
+            .spoiler
+            .take()
+            .map(|on_click| crate::history::spoiler::cover(on_click, part.id));
+        let once = part
+            .photo
+            .once
+            .take()
+            .map(|kind| crate::history::view_once::fire(kind, is_selected, cx));
+        let map = part
+            .photo
+            .map
+            .take()
+            .map(|url| crate::history::location::pin(url, part.id));
+        let tint = is_selected.then(|| {
             div()
                 .absolute()
-                .left(px_of(Px(rect.x)))
-                .top(px_of(Px(rect.y)))
-                .w(px_of(Px(rect.width)))
-                .h(px_of(Px(rect.height)))
-                .child(picture::picture(part.photo, corners, cx))
-                .children(map)
-                .children(open)
-                .children(spoiler)
-                .children(once)
-                .children(tint)
-                .children(video.into_iter().flatten())
+                .inset_0()
+                .bg(color(cx, bubble::palette(ColorId::MsgSelectOverlay)))
+                .map(|this| picture::rounded(this, corners))
         });
+        div()
+            .absolute()
+            .left(x(rect.x))
+            .top(y(rect.y))
+            .w(x(rect.width))
+            .h(y(rect.height))
+            .child(picture::picture(part.photo, corners, cx))
+            .children(map)
+            .children(open)
+            .children(spoiler)
+            .children(once)
+            .children(tint)
+            .children(video.into_iter().flatten())
+    });
     div()
         .relative()
-        .w(px_of(Px(pictures.width)))
-        .h(px_of(Px(pictures.height)))
+        .w_full()
+        .aspect_ratio(width / height)
         .children(parts)
         .into_any_element()
 }

@@ -17,6 +17,8 @@ use crate::sticker::StickerPicture;
 use crate::text::FormattedText;
 
 mod convert;
+mod transcript;
+pub use transcript::{SpeechError, Transcript};
 
 pub(crate) use convert::{interaction, still};
 
@@ -240,6 +242,7 @@ pub enum Content {
     VideoNote {
         media: Box<Media>,
         is_viewed: bool,
+        transcript: Option<Transcript>,
     },
     Sticker {
         emoji: String,
@@ -450,26 +453,30 @@ fn preview_image(kind: LinkPreviewType, large: bool) -> Option<Media> {
 }
 
 #[cfg(test)]
-mod preview_tests {
-    use super::*;
-    use td_api::types::{LinkPreviewTypeArticle, Photo, PhotoSize};
-
-    #[test]
-    fn an_article_keeps_its_photo_and_dimensions() {
-        let file =
-            |id| {
-                Box::new(serde_json::from_value(serde_json::json!({
+fn test_file(id: i32) -> Box<td_api::types::File> {
+    Box::new(
+        serde_json::from_value(serde_json::json!({
             "id": id, "size": 0, "expected_size": 0,
             "local": {"path": "", "can_be_downloaded": true, "can_be_deleted": false,
                 "is_downloading_active": false, "is_downloading_completed": false,
                 "download_offset": 0, "downloaded_prefix_size": 0, "downloaded_size": 0},
             "remote": {"id": "", "unique_id": "", "is_uploading_active": false,
                 "is_uploading_completed": false, "uploaded_size": 0}
-        })).unwrap())
-            };
+        }))
+        .expect("valid TDLib file fixture"),
+    )
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use td_api::types::{LinkPreviewTypeArticle, Photo, PhotoSize};
+
+    #[test]
+    fn an_article_keeps_its_photo_and_dimensions() {
         let size = |id, side| PhotoSize {
             r#type: "x".into(),
-            photo: file(id),
+            photo: test_file(id),
             width: side,
             height: side,
             progressive_sizes: vec![],
@@ -517,11 +524,16 @@ impl Content {
                 caption: FormattedText::default(),
                 note: note.clone(),
             },
-            Self::VideoNote { media, .. } => Self::VideoNote {
-                media: media.clone(),
-                is_viewed: true,
-            },
             other => other.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn transcript(&self) -> Option<&Transcript> {
+        match self {
+            Self::Voice { note, .. } => note.transcript.as_ref(),
+            Self::VideoNote { transcript, .. } => transcript.as_ref(),
+            _ => None,
         }
     }
 
@@ -535,6 +547,13 @@ impl Content {
                     is_listened: true,
                     ..VoiceNote::clone(note)
                 }),
+            },
+            Self::VideoNote {
+                media, transcript, ..
+            } => Self::VideoNote {
+                media: media.clone(),
+                is_viewed: true,
+                transcript: transcript.clone(),
             },
             other => other.clone(),
         }
@@ -691,6 +710,7 @@ pub struct VoiceNote {
     pub file: File,
     /// Some recipient played it; until then a dot follows the length.
     pub is_listened: bool,
+    pub transcript: Option<Transcript>,
 }
 
 /// TDLib's base64 of 5-bit values, least significant bits first
@@ -791,6 +811,49 @@ mod tests {
         );
         assert_eq!(music("", "").name("a.mp3"), "a.mp3");
         assert_eq!(music("", "").name(""), "Unknown Track");
+    }
+
+    #[test]
+    fn playing_a_round_keeps_its_transcript() {
+        let content: MessageContent = serde_json::from_value(serde_json::json!({
+            "@type": "messageVideoNote", "is_viewed": false, "is_secret": false,
+            "video_note": {
+                "duration": 8, "length": 384, "waveform": "", "video": test_file(3),
+                "speech_recognition_result": {"@type": "speechRecognitionResultText", "text": "Example"}
+            }
+        })).expect("valid video note");
+        let round = Content::from(content);
+        assert_eq!(
+            round.transcript(),
+            Some(&Transcript::Ready("Example".into()))
+        );
+        assert_eq!(round.without_caption(), round);
+        let played = round.opened();
+        assert_eq!(played.transcript(), round.transcript());
+        assert!(matches!(
+            played,
+            Content::VideoNote {
+                is_viewed: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn voice_transcript_preserves_partial_and_final_text() {
+        use td_api::enums::SpeechRecognitionResult as Speech;
+        use td_api::types::{SpeechRecognitionResultPending, SpeechRecognitionResultText};
+        let pending = Speech::Pending(SpeechRecognitionResultPending {
+            partial_text: "one".into(),
+        });
+        assert_eq!(Transcript::from(pending), Transcript::Pending("one".into()));
+        let result = |text: &str| {
+            Transcript::from(Speech::Text(SpeechRecognitionResultText {
+                text: text.into(),
+            }))
+        };
+        assert_eq!(result("one two"), Transcript::Ready("one two".into()));
+        assert_eq!(result(" "), Transcript::Empty);
     }
 
     #[test]

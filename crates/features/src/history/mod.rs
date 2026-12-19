@@ -49,6 +49,7 @@ mod seen;
 mod spoiler;
 mod sync;
 mod text;
+use attachments::voice_note::transcription;
 mod waveform;
 
 pub use actions::preset_message_abilities;
@@ -63,10 +64,9 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, DismissEvent, Entity,
-    EventEmitter, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ListAlignment,
-    ListState, ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Window,
-    div, list, px,
+    Anchor, AnyElement, App, ClickEvent, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement,
+    Pixels, Point, Render, SharedString, Styled, Subscription, Window, div, list, px,
 };
 use model::history::Page;
 use model::message::{Content, Message, Service, Topic};
@@ -145,6 +145,7 @@ pub(crate) struct HistoryView {
     round_seek: Option<round_seek::Seeking>,
     /// Messages whose spoilers the user clicked open.
     revealed_spoilers: HashSet<MessageId>,
+    transcriptions: transcription::State,
     /// Replied and pinned messages asked for, and those that are gone.
     requested_references: HashSet<(ChatId, MessageId)>,
     missing_references: HashSet<(ChatId, MessageId)>,
@@ -246,6 +247,7 @@ impl HistoryView {
                 cx.notify();
                 return;
             }
+            this.clear_read_bar(cx);
             let revision = this
                 .store
                 .read(cx)
@@ -281,25 +283,18 @@ impl HistoryView {
         let player_subscription = cx.observe(&player, |_, _, cx| cx.notify());
         let list = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
         let weak = cx.weak_entity();
-        let window_handle = window.window_handle();
         list.set_scroll_handler(move |_, _, cx| {
             // Deferred: the list calls this with its state borrowed, and
             // both steps read it.
             let weak = weak.clone();
             cx.defer(move |cx| {
                 // The view is gone once its chat closed; nothing to load then.
-                let active = cx
-                    .update_window(window_handle, |_, window, _| window.is_window_active())
-                    .unwrap_or_default();
                 let _ = weak.update(cx, |this, cx| {
                     this.preload(cx);
                     this.update_down_button(cx);
                     this.on_scroll_pins(cx);
                     this.on_scroll_date(cx);
                     this.view_ad(cx);
-                    if active {
-                        this.view_visible(cx);
-                    }
                 });
             });
         });
@@ -322,6 +317,7 @@ impl HistoryView {
             inline: inline_video::Inline::default(),
             round_seek: None,
             revealed_spoilers: HashSet::new(),
+            transcriptions: transcription::State::default(),
             requested_references: HashSet::new(),
             missing_references: HashSet::new(),
             unread_bar: None,
@@ -621,6 +617,7 @@ impl HistoryView {
                 is_read,
                 time,
                 color_index,
+                transcription: self.transcription_button(&message, cx),
                 is_spoiler_revealed: self.revealed_spoilers.contains(&message.id),
                 on_link: self.on_link(message.id, cx),
                 emoji,
@@ -853,15 +850,12 @@ impl Render for HistoryView {
         if std::mem::take(&mut self.needs_preload_check) {
             // New items are measured only by this frame's layout.
             let weak = cx.weak_entity();
-            window.on_next_frame(move |window, cx| {
-                let active = window.is_window_active();
+            window.on_next_frame(move |_, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.preload(cx);
                     this.update_pins(cx);
+                    this.update_down_button(cx);
                     this.view_ad(cx);
-                    if active {
-                        this.view_visible(cx);
-                    }
                 });
             });
         }
@@ -903,13 +897,14 @@ impl Render for HistoryView {
             top_bar::top_bar(self.store.read(cx).state(), self.chat, actions, cx)
         };
         let weak = cx.weak_entity();
+        let seen = seen::Frame::default();
         let focus = self.focus.clone();
         // shortcut: a plain color instead of the chat wallpaper, which comes with backgrounds in M6.
         let has_field = is_chat && self.search.is_none();
-        let (buttons, inset) = if is_chat {
+        let buttons = if is_chat {
             self.corner_buttons(cx)
         } else {
-            (Vec::new(), px(0.))
+            Vec::new()
         };
         let can_attach = has_field
             && self.store.read(cx).state().chats().writing(self.chat)
@@ -954,11 +949,9 @@ impl Render for HistoryView {
                     .on_scroll(cx.listener(|this, event, window, cx| {
                         this.on_history_scroll(event, Self::schedule_swipe_reply, window, cx);
                     }))
-                    // GPUI's list applies vertical padding only.
-                    .pr(inset)
                     .child(
                         list(self.list.clone(), move |index, _, cx: &mut App| {
-                            weak.update(cx, |this, cx| this.item(index, cx))
+                            weak.update(cx, |this, cx| this.tracked_item(index, &seen, cx))
                                 .unwrap_or_else(|_| div().into_any_element())
                         })
                         .size_full()

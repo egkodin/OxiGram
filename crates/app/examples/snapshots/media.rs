@@ -16,7 +16,7 @@ use model::file::{Dimensions, File, Minithumbnail};
 use model::location::Point;
 use model::message::{
     Content, Expired, Media, Message, Music, SelfDestruct, Sender, Service, SharedContact,
-    VoiceNote,
+    SpeechError, Transcript, VoiceNote,
 };
 use model::poll::{Poll, PollKind, PollOption};
 use model::sticker::{StickerKind, StickerPicture};
@@ -67,7 +67,10 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             drags: Vec::new(),
             drops: Vec::new(),
             scrolls: vec![("153-photos-scrolled", CHAT_AREA, 400.0)],
-            keys: Vec::new(),
+            keys: vec![
+                ("153-photos-narrow", vec![Input::Resize(660., 680.)]),
+                ("153-photos-wide", vec![Input::Resize(970., 680.)]),
+            ],
             folders: FoldersPlacement::Top,
             histories: vec![(ChatId(ME), photos(&photo))],
             steps: vec![("151-photos-list", auth(State::Ready))],
@@ -114,7 +117,10 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             drags: Vec::new(),
             drops: Vec::new(),
             scrolls: vec![("162-albums-scrolled", CHAT_AREA, 300.0)],
-            keys: Vec::new(),
+            keys: vec![
+                ("162-albums-narrow", vec![Input::Resize(660., 680.)]),
+                ("162-albums-wide", vec![Input::Resize(970., 680.)]),
+            ],
             folders: FoldersPlacement::Top,
             histories: vec![(ChatId(ME), albums(&photo))],
             steps: vec![("160-albums-list", auth(State::Ready))],
@@ -125,7 +131,11 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             abilities: None,
             others: Vec::new(),
             setup: chats::events(),
-            clicks: vec![("164-voices-chat", MouseButton::Left, MARIA_ROW)],
+            clicks: vec![
+                ("164-voices-chat", MouseButton::Left, MARIA_ROW),
+                ("164-voices-collapsed", MouseButton::Left, (760.0, 459.0)),
+                ("164-voices-expanded", MouseButton::Left, (760.0, 477.0)),
+            ],
             drags: Vec::new(),
             drops: Vec::new(),
             scrolls: Vec::new(),
@@ -194,16 +204,101 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
             histories: vec![(ChatId(MARIA), stickers())],
             steps: vec![("173-stickers-list", auth(State::Ready))],
         },
+        // Floating controls must not change the right edge of sent messages.
+        Scenario {
+            abilities: None,
+            others: Vec::new(),
+            setup: chats::events(),
+            steps: vec![("align-private-list", auth(State::Ready))],
+            clicks: vec![("align-private-chat", MouseButton::Left, MARIA_ROW)],
+            drags: Vec::new(),
+            drops: Vec::new(),
+            scrolls: Vec::new(),
+            keys: vec![
+                (
+                    "align-private-overlay",
+                    vec![Input::Apply(|| {
+                        Event::Chats(model::chats::Change::Mentions {
+                            chat: ChatId(MARIA),
+                            count: 1,
+                        })
+                    })],
+                ),
+                (
+                    "align-private-cleared",
+                    vec![Input::Apply(|| {
+                        Event::Chats(model::chats::Change::Mentions {
+                            chat: ChatId(MARIA),
+                            count: 0,
+                        })
+                    })],
+                ),
+            ],
+            folders: FoldersPlacement::Top,
+            histories: vec![(
+                ChatId(MARIA),
+                vec![
+                    place(
+                        1,
+                        ME,
+                        HOUR,
+                        Content::text(FormattedText::plain("See you soon")),
+                    ),
+                    place(
+                        2,
+                        ME,
+                        HOUR,
+                        Content::text(FormattedText::plain("At the station")),
+                    ),
+                    place(
+                        3,
+                        MARIA,
+                        HOUR / 2,
+                        Content::text(FormattedText::plain("Sounds good")),
+                    ),
+                    place(
+                        4,
+                        MARIA,
+                        HOUR / 2,
+                        Content::text(FormattedText::plain("See you there")),
+                    ),
+                ],
+            )],
+        },
         // Round videos: one on disk nobody watched, one sent to download.
         Scenario {
             abilities: None,
             others: Vec::new(),
             setup: chats::events(),
-            clicks: vec![("176-rounds-chat", MouseButton::Left, MARIA_ROW)],
+            clicks: vec![
+                ("176-rounds-chat", MouseButton::Left, MARIA_ROW),
+                ("176-rounds-collapsed", MouseButton::Left, (558., 261.)),
+                ("176-rounds-expanded", MouseButton::Left, (558., 316.)),
+            ],
             drags: Vec::new(),
             drops: Vec::new(),
             scrolls: Vec::new(),
-            keys: Vec::new(),
+            keys: vec![
+                ("176-rounds-tall", vec![Input::Resize(800., 720.)]),
+                (
+                    "176-rounds-timeout",
+                    vec![Input::Apply(|| {
+                        round_update(Transcript::Failed(SpeechError::Temporary))
+                    })],
+                ),
+                (
+                    "176-rounds-partial",
+                    vec![Input::Apply(|| {
+                        round_update(Transcript::Pending("See".into()))
+                    })],
+                ),
+                (
+                    "176-rounds-ready",
+                    vec![Input::Apply(|| {
+                        round_update(Transcript::Ready("See you soon.".into()))
+                    })],
+                ),
+            ],
             folders: FoldersPlacement::Top,
             histories: vec![(ChatId(MARIA), rounds(&photo))],
             steps: vec![("175-rounds-list", auth(State::Ready))],
@@ -486,6 +581,19 @@ pub(crate) fn scenarios() -> Vec<Scenario> {
     ]
 }
 
+fn round_update(result: Transcript) -> Event {
+    let (photo, _) = fixture_files();
+    let mut message = rounds(&photo).remove(0);
+    if let Content::VideoNote { transcript, .. } = &mut message.content {
+        *transcript = Some(result);
+    }
+    Event::Chats(model::chats::Change::MessageContent {
+        chat: message.chat,
+        message: message.id,
+        content: Box::new(message.content),
+    })
+}
+
 fn rounds(still: &Path) -> Vec<Message> {
     let round = |id: i64, from: i64, ago: i32, duration: i32, file: File| {
         let media = Media {
@@ -506,6 +614,9 @@ fn rounds(still: &Path) -> Vec<Message> {
             Content::VideoNote {
                 media: Box::new(media),
                 is_viewed: false,
+                transcript: (id == 2).then(|| {
+                    model::message::Transcript::Ready("I’ll send you the photos tonight.".into())
+                }),
             },
         )
     };
@@ -1115,6 +1226,7 @@ fn inline_videos(still: &Path) -> Vec<Message> {
         Content::VideoNote {
             media: Box::new(media),
             is_viewed: true,
+            transcript: None,
         },
     );
     let picture = StickerPicture {
@@ -1195,6 +1307,7 @@ fn voice(id: i64, from: i64, ago: i32, caption: &str, note: VoiceNote) -> Messag
 
 fn voices(on_disk: &Path) -> Vec<Message> {
     let note = |duration: i32, seed: u32, file: File, is_listened: bool| VoiceNote {
+        transcript: None,
         duration,
         waveform: speech(seed),
         file,
@@ -1221,7 +1334,12 @@ fn voices(on_disk: &Path) -> Vec<Message> {
             ME,
             HOUR,
             "On my way",
-            note(3, 13, file(978, Some(on_disk)), false),
+            VoiceNote {
+                transcript: Some(model::message::Transcript::Ready(
+                    "See you in ten minutes.".into(),
+                )),
+                ..note(3, 13, file(978, Some(on_disk)), false)
+            },
         ),
     ]
 }

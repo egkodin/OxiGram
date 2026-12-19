@@ -4,14 +4,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
-    ObjectFit, Pixels, Point, Render, Styled, StyledImage as _, Subscription, WeakEntity, Window,
-    div, img, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels,
+    Point, Render, Styled, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use i18n::key;
 use model::send::SendOptions;
 use model::send_files::{Attachment, AttachmentKind, Grouping};
-use style::basic::ROUND_RADIUS_SMALL;
 use style::basic::{NORMAL_FONT, SEMIBOLD_FONT};
 use style::boxes::{
     BOX_PHOTO_CAPTION_SKIP, BOX_PHOTO_COMPRESSED_SKIP, BOX_PHOTO_PADDING, SEND_MEDIA_PREVIEW_SIZE,
@@ -42,7 +40,8 @@ pub(in crate::history) enum Compression {
     AsFiles,
 }
 
-type OnSend = Rc<dyn Fn(Vec<Attachment>, String, Grouping, SendOptions, &mut Window, &mut App)>;
+type OnSend =
+    Rc<dyn Fn(Vec<Prepared>, Compression, String, Grouping, SendOptions, &mut Window, &mut App)>;
 /// Opens the send menu at a point, for the box's send button.
 type OnMenu = Rc<dyn Fn(OnOptions, Point<Pixels>, &mut Window, &mut App)>;
 /// Takes back the caption of a box closed unsent.
@@ -68,12 +67,13 @@ impl Focusable for SendFilesBox {
 
 /// "Send an image", "Send a video file", "Send as a file", or how many
 /// images or files (`refreshTitleText`).
-fn title(files: &[Prepared], cx: &App) -> String {
-    let is_photo = |file: &Prepared| matches!(file.kind, AttachmentKind::Photo { .. });
+fn title(files: &[Prepared], compression: Compression, cx: &App) -> String {
+    let is_photo =
+        |file: &Prepared| matches!(file.kind_for(compression), AttachmentKind::Photo { .. });
     match files {
         [only] => tr(
             cx,
-            match only.kind {
+            match only.kind_for(compression) {
                 AttachmentKind::Photo { .. } => key::lng_send_image,
                 AttachmentKind::Video => key::lng_send_video,
                 AttachmentKind::File => key::lng_send_file,
@@ -105,20 +105,21 @@ impl SendFilesBox {
     }
 
     fn send(&mut self, options: SendOptions, window: &mut Window, cx: &mut Context<Self>) {
-        let attachments = self
-            .files
-            .iter()
-            .map(|file| Attachment {
-                path: file.path.clone(),
-                kind: match self.compression {
-                    Compression::Compressed => file.kind,
-                    Compression::AsFiles => AttachmentKind::File,
-                },
-            })
-            .collect();
+        let attachments = std::mem::take(&mut self.files);
+        if attachments.is_empty() {
+            return;
+        }
         let caption = self.caption.read(cx).text().to_owned();
         self.close(window, cx);
-        (self.on_send)(attachments, caption, self.grouping, options, window, cx);
+        (self.on_send)(
+            attachments,
+            self.compression,
+            caption,
+            self.grouping,
+            options,
+            window,
+            cx,
+        );
     }
 
     fn has_media(&self) -> bool {
@@ -131,15 +132,8 @@ impl SendFilesBox {
     /// circle (`AbstractSingleFilePreview::paintEvent`).
     fn thumb(file: &Prepared, cx: &App) -> AnyElement {
         let st = &DEFAULT_COMPOSE_FILES;
-        if let AttachmentKind::Photo { .. } = file.kind {
-            let size = px_of(ATTACH_PREVIEW_THUMB_LAYOUT.thumb_size);
-            return img(file.path.clone())
-                .flex_none()
-                .size(size)
-                .rounded(px_of(ROUND_RADIUS_SMALL))
-                .object_fit(ObjectFit::Cover)
-                .into_any_element();
-        }
+        // A path-backed GPUI img decodes the entire original even for a
+        // small thumbnail. Keep the pre-send dialog metadata-only.
         let icon = match file.kind {
             AttachmentKind::Video => st.icon_play,
             _ => st.icon_document,
@@ -298,7 +292,7 @@ impl Render for SendFilesBox {
         let (send, menu, cancel) = (cx.entity(), cx.entity(), cx.entity());
         BoxFrame::new("send-files-box", &DEFAULT_BOX)
             .width(px_of(BOX_WIDE_WIDTH))
-            .title(title(&self.files, cx))
+            .title(title(&self.files, self.compression, cx))
             .row(rows)
             .row(controls)
             .button(
@@ -353,12 +347,14 @@ impl HistoryView {
             text
         };
         let weak = cx.weak_entity();
-        let on_send: OnSend = Rc::new(move |attachments, caption, grouping, options, _, cx| {
-            // The view is gone once its chat closed; nothing to send to then.
-            let _ = weak.update(cx, |this, cx| {
-                this.send_files(attachments, caption, grouping, options, cx)
-            });
-        });
+        let on_send: OnSend = Rc::new(
+            move |attachments, compression, caption, grouping, options, _, cx| {
+                // The view is gone once its chat closed; nothing to send to then.
+                let _ = weak.update(cx, |this, cx| {
+                    this.send_files(attachments, compression, caption, grouping, options, cx)
+                });
+            },
+        );
         let weak = cx.weak_entity();
         let on_menu: OnMenu = Rc::new(move |on_send, position, window, cx| {
             let _ = weak.update(cx, |this, cx| {
@@ -418,25 +414,40 @@ impl HistoryView {
     /// Sends the files, as a reply if one is open, and drops the reply.
     fn send_files(
         &mut self,
-        attachments: Vec<Attachment>,
+        attachments: Vec<Prepared>,
+        compression: Compression,
         caption: String,
         grouping: Grouping,
         options: SendOptions,
         cx: &mut Context<Self>,
     ) {
         let reply = self.take_reply();
-        let request = self.store.read(cx).session().send_files(
-            self.key(),
-            reply,
-            &attachments,
-            &caption,
-            grouping,
-            options,
-        );
+        let session = self.store.read(cx).session().clone();
+        let key = self.key();
+        let request = async move {
+            let files: Vec<Attachment> = attachments
+                .into_iter()
+                .map(|f| f.into_attachment(compression))
+                .collect::<std::io::Result<_>>()?;
+            session
+                .send_files(key, reply, files, &caption, grouping, options)
+                .await
+        };
         let task = spawn(request, cx);
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             if let Err(error) = task.await {
-                tracing::warn!(%error, "sending files failed");
+                tracing::warn!(kind=?error.kind(), "sending files failed");
+                let _ = this.update(cx, |this, cx| {
+                    let text = tr(cx, key::lng_attach_failed);
+                    this.layers.update(cx, |layers, cx| {
+                        layers.show_toast(
+                            text,
+                            &style::widgets::DEFAULT_TOAST,
+                            crate::history::TOAST_DURATION,
+                            cx,
+                        )
+                    });
+                });
             }
         })
         .detach();

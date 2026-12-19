@@ -214,6 +214,10 @@ impl From<MessageContent> for Content {
                     waveform: waveform(&voice.voice_note.waveform),
                     file: File::from(*voice.voice_note.voice),
                     is_listened: voice.is_listened,
+                    transcript: voice
+                        .voice_note
+                        .speech_recognition_result
+                        .map(|result| Transcript::from(*result)),
                 }),
             },
             MessageContent::MessageVideoNote(note) => {
@@ -230,6 +234,9 @@ impl From<MessageContent> for Content {
                         ..Media::default()
                     }),
                     is_viewed: note.is_viewed,
+                    transcript: video
+                        .speech_recognition_result
+                        .map(|result| Transcript::from(*result)),
                 }
             }
             MessageContent::MessageSticker(sticker) => {

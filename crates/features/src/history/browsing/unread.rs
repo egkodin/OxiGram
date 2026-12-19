@@ -49,7 +49,6 @@ pub(in crate::history) fn bar(cx: &App) -> AnyElement {
 struct CornerButtons {
     items: Vec<AnyElement>,
     bottom: Pixels,
-    inset: Pixels,
 }
 
 impl CornerButtons {
@@ -57,7 +56,6 @@ impl CornerButtons {
         Self {
             items: Vec::new(),
             bottom: px_of(HISTORY_TO_DOWN_POSITION.y),
-            inset: px(0.),
         }
     }
 
@@ -79,9 +77,6 @@ impl CornerButtons {
             cx,
         ));
         self.bottom += px_of(st.height) + px_of(HISTORY_UNREAD_THINGS_SKIP);
-        self.inset = self
-            .inset
-            .max(px_of(st.width) + px_of(HISTORY_TO_DOWN_POSITION.x));
     }
 }
 
@@ -148,10 +143,7 @@ fn badge(count: i32, is_muted: bool) -> Option<(SharedString, bool)> {
 impl HistoryView {
     /// The down button, and over it the unread mentions and reactions
     /// buttons while there are some (`CornerButtons::updatePositions`).
-    pub(in crate::history) fn corner_buttons(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> (Vec<AnyElement>, Pixels) {
+    pub(in crate::history) fn corner_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let counts = self
             .store
             .read(cx)
@@ -212,7 +204,7 @@ impl HistoryView {
                 cx,
             );
         }
-        (buttons.items, buttons.inset)
+        buttons.items
     }
 
     /// Jumps to the oldest unread mention or reaction and reads it

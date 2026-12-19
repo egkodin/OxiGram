@@ -77,6 +77,18 @@ impl Facts<'_> {
                 .iter()
                 .take_while(|i| matches!(i, Item::Reply | Item::Edit))
                 .count();
+            if crate::history::transcription::eligible(message)
+                && message
+                    .content
+                    .transcript()
+                    .is_none_or(model::message::Transcript::can_retry)
+                && self
+                    .abilities
+                    .first()
+                    .is_some_and(|a| a.can_recognize_speech)
+            {
+                items.insert(at, Item::Transcribe);
+            }
             let files = files();
             let media = files
                 .reveal
@@ -182,6 +194,7 @@ pub(in crate::history) enum Item {
     CopyText,
     CopyLink(LinkCopy),
     CopyMessageLink,
+    Transcribe,
     Forward,
     ForwardSelected,
     Delete,
@@ -613,6 +626,7 @@ impl HistoryView {
             Item::CopyLink(copy) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy.text().to_owned()));
             }
+            Item::Transcribe => self.transcribe(message.id, cx),
             Item::CopyMessageLink => self.copy_message_link(message.id, cx),
             Item::Forward => self.forward(vec![message.id], window, cx),
             Item::ForwardSelected => {
@@ -805,6 +819,7 @@ fn look(item: &Item, is_megagroup: bool, cx: &App) -> (SharedString, style::icon
         Item::CopySelectedMessages => normal(key::lng_context_copy_selected_items, MENU_ICON_COPY),
         Item::CopyText => normal(key::lng_context_copy_text, MENU_ICON_COPY),
         Item::CopyLink(copy) => normal(copy.label(), MENU_ICON_COPY),
+        Item::Transcribe => normal(key::lng_feature_transcribe, MENU_ICON_EDIT),
         Item::CopyMessageLink if is_megagroup => {
             normal(key::lng_context_copy_message_link, MENU_ICON_LINK)
         }

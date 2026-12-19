@@ -346,6 +346,7 @@ mod tests {
             can_be_pinned: false,
             can_be_replied: false,
             can_be_edited: false,
+            can_recognize_speech: false,
             can_be_forwarded: false,
             can_get_read_date: false,
             can_get_viewers: false,

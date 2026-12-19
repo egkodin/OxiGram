@@ -1,3 +1,5 @@
+pub mod rounds;
+
 use std::future::Future;
 
 use futures::FutureExt as _;
@@ -16,7 +18,7 @@ use crate::secret::Secret;
 pub struct Session {
     client: tg::Client,
     views: Views,
-    pub(crate) rounds: Option<crate::rounds::Outbox>,
+    pub(crate) rounds: Option<rounds::Outbox>,
 }
 
 /// Whether showing messages tells Telegram they were seen, which reads them.
@@ -69,6 +71,13 @@ pub struct Parameters {
 pub struct RequestError(#[from] TdError);
 
 impl RequestError {
+    pub(crate) fn td_error(&self) -> Option<(i32, &str)> {
+        match &self.0 {
+            TdError::Td { code, message } => Some((*code, message)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn definitely_rejected(&self) -> bool {
         matches!(self.0, TdError::Td { code, .. } if code != 500 && code != 503)
             || matches!(self.0, TdError::Encode(_))

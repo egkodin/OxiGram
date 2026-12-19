@@ -22,6 +22,7 @@ fn revocable() -> Abilities {
         can_be_deleted_only_for_self: true,
         can_be_deleted_for_all_users: true,
         can_be_replied: true,
+        can_recognize_speech: false,
         can_be_forwarded: true,
         ..Abilities::default()
     }

@@ -331,6 +331,7 @@ pub(crate) fn events() -> Vec<Event> {
             Content::Voice {
                 caption: FormattedText::default(),
                 note: Box::new(model::message::VoiceNote {
+                    transcript: None,
                     duration: 7,
                     waveform: Vec::new(),
                     file: File {

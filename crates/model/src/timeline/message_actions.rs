@@ -31,6 +31,7 @@ pub struct Abilities {
     pub can_be_replied: bool,
     pub can_be_edited: bool,
     pub can_be_forwarded: bool,
+    pub can_recognize_speech: bool,
     /// An outgoing message in a private chat whose read date TDLib keeps.
     pub can_get_read_date: bool,
     /// An outgoing message in a small group whose viewers TDLib keeps.
@@ -55,6 +56,7 @@ impl From<MessageProperties> for Abilities {
             can_be_replied: properties.can_be_replied,
             can_be_edited: properties.can_be_edited,
             can_be_forwarded: properties.can_be_forwarded,
+            can_recognize_speech: properties.can_recognize_speech,
             can_get_read_date: properties.can_get_read_date,
             can_get_viewers: properties.can_get_viewers,
         }
@@ -112,6 +114,19 @@ impl Session {
                 message_id: message.0,
             })
             .map(|result| result.map(Abilities::from).map_err(RequestError::from))
+    }
+
+    pub fn recognize_speech(
+        &self,
+        chat: ChatId,
+        message: MessageId,
+    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
+        self.client()
+            .request(&td_api::functions::RecognizeSpeech {
+                chat_id: chat.0,
+                message_id: message.0,
+            })
+            .map(done)
     }
 
     pub fn message_link(

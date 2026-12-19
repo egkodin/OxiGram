@@ -77,6 +77,8 @@ struct Scenario {
 
 /// Input for a step.
 enum Input {
+    Resize(f32, f32),
+    Apply(fn() -> Event),
     /// Each character as a key press, as a keyboard types it.
     Type(&'static str),
     /// One key press, such as `shift-enter`.
@@ -249,7 +251,9 @@ async fn run(session: Session, out: &Path, cx: &mut AsyncApp) -> anyhow::Result<
         }
         for (name, inputs) in scenario.keys {
             window.update(cx, |_, window, cx| {
-                inputs.iter().try_for_each(|input| press(input, window, cx))
+                inputs
+                    .iter()
+                    .try_for_each(|input| press(input, &store, window, cx))
             })??;
             settle_and_save(window, name, out, SETTLE, cx).await?;
         }
@@ -281,8 +285,15 @@ fn premium_offer() -> model::premium::PremiumOffer {
     }
 }
 
-fn press(input: &Input, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
+fn press(
+    input: &Input,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> anyhow::Result<()> {
     match input {
+        Input::Apply(event) => store.update(cx, |store, cx| store.apply(event(), cx)),
+        Input::Resize(w, h) => window.resize(size(px(*w), px(*h))),
         Input::Type(text) => {
             for c in text.chars() {
                 let key = if c == ' ' {

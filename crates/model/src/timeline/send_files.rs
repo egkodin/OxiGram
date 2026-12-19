@@ -3,7 +3,11 @@
 //! (`Ui::DivideByGroups`). TDLib uploads them and reports the progress
 //! through `updateFile`.
 
+use crate::session::rounds::{Outbox, Staged};
+use std::fs::File;
 use std::future::Future;
+use std::io;
+use std::io::Seek as _;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -37,9 +41,30 @@ pub enum AttachmentKind {
     File,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
+pub enum AttachmentSource {
+    /// Never remove a path selected by the user.
+    Original(PathBuf),
+    /// Unnamed scratch; the OS releases this even if the process exits.
+    Temporary { data: File, name: String },
+}
+
+impl AttachmentSource {
+    pub fn open(&self) -> io::Result<File> {
+        match self {
+            Self::Original(p) => File::open(p),
+            Self::Temporary { data, .. } => {
+                let mut reader = data.try_clone()?;
+                reader.rewind()?;
+                Ok(reader)
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct Attachment {
-    pub path: PathBuf,
+    pub source: AttachmentSource,
     pub kind: AttachmentKind,
 }
 
@@ -100,10 +125,8 @@ fn captioned(groups: &[(Range<usize>, Option<Album>)]) -> Option<usize> {
     })
 }
 
-fn content(attachment: &Attachment, caption: Option<String>) -> InputMessageContent {
-    let file = Box::new(InputFile::Local(InputFileLocal {
-        path: attachment.path.to_string_lossy().into_owned(),
-    }));
+fn content(kind: AttachmentKind, input: InputFile, caption: Option<String>) -> InputMessageContent {
+    let file = Box::new(input);
     let caption = caption.map(|text| {
         Box::new(FormattedText {
             text,
@@ -111,7 +134,7 @@ fn content(attachment: &Attachment, caption: Option<String>) -> InputMessageCont
         })
     });
     let side = |side: u32| i32::try_from(side).unwrap_or(0);
-    match attachment.kind {
+    match kind {
         AttachmentKind::Photo { width, height } => {
             InputMessageContent::InputMessagePhoto(InputMessagePhoto {
                 photo: Box::new(InputPhoto {
@@ -162,60 +185,93 @@ impl Session {
     /// Sends `attachments` to the chat or topic `to`, replying to
     /// `reply_to`, with `caption` where tdesktop puts it; one group at a
     /// time, so they arrive in order.
-    pub fn send_files(
+    pub async fn send_files(
         &self,
         to: Key,
         reply_to: Option<MessageId>,
-        attachments: &[Attachment],
+        attachments: Vec<Attachment>,
         caption: &str,
         grouping: Grouping,
         options: SendOptions,
-    ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        let groups = groups(attachments, grouping);
+    ) -> io::Result<()> {
+        let groups = groups(&attachments, grouping);
         let caption_at = captioned(&groups).filter(|_| !caption.trim().is_empty());
-        let caption = caption.trim().to_owned();
-        let reply = || reply(reply_to);
         let Key { chat, topic } = to;
-        let topic = || topic.map(|topic| Box::new(topic.to_td()));
-        let mut requests = Vec::new();
+        let mut files = attachments.into_iter();
         for (range, album) in groups {
-            let mut contents = range.map(|index| {
-                let caption = (caption_at == Some(index)).then(|| caption.clone());
-                content(&attachments[index], caption)
-            });
-            if album.is_some() {
-                let request = self.client().request(&SendMessageAlbum {
-                    chat_id: chat.0,
-                    topic_id: topic(),
-                    reply_to: reply(),
-                    options: options.to_td(),
-                    input_message_contents: contents.collect(),
-                });
-                requests.push(futures::future::Either::Left(async move {
-                    request.await.map(drop)
-                }));
-                continue;
-            }
-            // Outside an album each file is a message of its own.
-            for content in contents.by_ref() {
-                let request = self.client().request(&SendMessage {
-                    chat_id: chat.0,
-                    topic_id: topic(),
-                    reply_to: reply(),
-                    options: options.to_td(),
-                    reply_markup: None,
-                    input_message_content: Box::new(content),
-                });
-                requests.push(futures::future::Either::Right(async move {
-                    request.await.map(drop)
-                }));
+            // A non-album range can contain many separate messages.
+            let step = if album.is_some() { range.len() } else { 1 };
+            for start in range.clone().step_by(step) {
+                let mut pending = Unsubmitted::default();
+                let mut contents = Vec::with_capacity(step);
+                for (offset, item) in files.by_ref().take(step).enumerate() {
+                    let file = pending.input(&item.source, self.rounds.as_ref())?;
+                    let caption =
+                        (caption_at == Some(start + offset)).then(|| caption.trim().to_owned());
+                    contents.push(content(item.kind, file, caption));
+                }
+                let handed_off = std::mem::take(&mut pending.0);
+                let result = if album.is_some() {
+                    self.client()
+                        .request(&SendMessageAlbum {
+                            chat_id: chat.0,
+                            topic_id: topic.map(|t| Box::new(t.to_td())),
+                            reply_to: reply(reply_to),
+                            options: options.to_td(),
+                            input_message_contents: contents,
+                        })
+                        .await
+                        .map(drop)
+                        .map_err(RequestError::from)
+                } else {
+                    let Some(content) = contents.pop() else {
+                        unreachable!("nonempty group")
+                    };
+                    self.send_recording(to, reply_to, content, options).await
+                };
+                if result
+                    .as_ref()
+                    .is_err_and(RequestError::definitely_rejected)
+                {
+                    for staged in handed_off {
+                        staged.discard();
+                    }
+                }
+                result.map_err(io::Error::other)?;
             }
         }
-        async move {
-            for request in requests {
-                request.await.map_err(RequestError::from)?;
+        Ok(())
+    }
+}
+
+// If preparing the next member of an album fails, nothing in this batch was submitted.
+#[derive(Default)]
+struct Unsubmitted(Vec<Staged>);
+impl Unsubmitted {
+    fn input(
+        &mut self,
+        source: &AttachmentSource,
+        outbox: Option<&Outbox>,
+    ) -> io::Result<InputFile> {
+        Ok(match source {
+            AttachmentSource::Original(path) => InputFile::Local(InputFileLocal {
+                path: path.to_string_lossy().into_owned(),
+            }),
+            AttachmentSource::Temporary { name, .. } => {
+                let staged = outbox
+                    .ok_or(io::ErrorKind::NotFound)?
+                    .stage_reader(source.open()?)?;
+                let input = staged.input_named(name);
+                self.0.push(staged);
+                input
             }
-            Ok(())
+        })
+    }
+}
+impl Drop for Unsubmitted {
+    fn drop(&mut self) {
+        for staged in self.0.drain(..) {
+            staged.discard();
         }
     }
 }
@@ -245,7 +301,7 @@ impl Session {
         let content =
             InputMessageContent::InputMessageVideoNote(td_api::types::InputMessageVideoNote {
                 video_note: Box::new(td_api::types::InputVideoNote {
-                    video_note: Box::new(staged.input()),
+                    video_note: Box::new(staged.input_named("round.mp4")),
                     thumbnail: None,
                     duration: duration.as_secs().clamp(1, 60) as i32,
                     length: 384,
@@ -316,15 +372,76 @@ mod tests {
 
     fn attachment(kind: AttachmentKind) -> Attachment {
         Attachment {
-            path: PathBuf::from("/tmp/x"),
+            source: AttachmentSource::Original(PathBuf::from("/tmp/x")),
             kind,
         }
     }
 
+    fn local(kind: AttachmentKind) -> InputMessageContent {
+        content(
+            kind,
+            InputFile::Local(InputFileLocal {
+                path: "selected".into(),
+            }),
+            None,
+        )
+    }
     const PHOTO: AttachmentKind = AttachmentKind::Photo {
         width: 10,
         height: 10,
     };
+
+    #[test]
+    fn album_prepare_failure_discards_only_generated_scratch() -> io::Result<()> {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir()?;
+        let original = dir.path().join("selected.txt");
+        std::fs::write(&original, b"user document")?;
+        let staged = dir.path().join("out");
+        let outbox = Outbox::new(staged.clone());
+        let mut batch = Unsubmitted::default();
+        assert!(matches!(
+            batch.input(&AttachmentSource::Original(original.clone()), None)?,
+            InputFile::Local(_)
+        ));
+        let mut data = tempfile::tempfile()?;
+        data.write_all(b"clipboard")?;
+        let source = AttachmentSource::Temporary {
+            data,
+            name: "image.png".into(),
+        };
+        let InputFile::Generated(file) = batch.input(&source, Some(&outbox))? else {
+            panic!("temporary uploads must be generated");
+        };
+        assert_eq!(file.original_path, "image.png");
+        assert_eq!(file.expected_size, 9);
+        let start = std::fs::read_dir(&staged)?
+            .next()
+            .expect("staged file")?
+            .path();
+        assert_eq!(std::fs::read(&start)?, b"clipboard");
+        // A later member failed locally and the album was never handed to TDLib.
+        assert!(batch.input(&source, None).is_err());
+        drop(batch);
+        assert!(original.exists() && !start.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn document_mode_disables_automatic_media_detection() {
+        let InputMessageContent::InputMessageDocument(message) = local(AttachmentKind::File) else {
+            panic!("expected a document");
+        };
+        assert!(message.document.disable_content_type_detection);
+        assert!(matches!(
+            local(AttachmentKind::Video),
+            InputMessageContent::InputMessageVideo(_)
+        ));
+        assert!(matches!(
+            local(PHOTO),
+            InputMessageContent::InputMessagePhoto(_)
+        ));
+    }
 
     #[test]
     fn albums_split_by_kind_and_at_ten() {

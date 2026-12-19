@@ -15,13 +15,11 @@ use model::message::{Content, Media, Message};
 use style::basic::LOCATION_SIZE;
 use style::chat::{HISTORY_MAP_POINT, HISTORY_MAP_POINT_INNER};
 use style::color::ColorId;
-use style::geometry::Px;
 use ui::{icon, icon_size};
 
 use crate::history::HistoryView;
 use crate::history::picture::Photo;
 use crate::lang::tr;
-use crate::px_of;
 
 /// TDLib's zoom for the scale below (`13 + (scale - 1)`).
 const ZOOM: i32 = 14;
@@ -115,14 +113,8 @@ impl HistoryView {
 
 /// The pin standing on the middle of the map, and the click that opens
 /// the point in Maps.
-pub(in crate::history) fn pin(
-    url: SharedString,
-    id: i64,
-    (width, height): (i32, i32),
-) -> AnyElement {
+pub(in crate::history) fn pin(url: SharedString, id: i64) -> AnyElement {
     let size = icon_size(HISTORY_MAP_POINT);
-    let left = px_of(Px(width)) / 2.0 - size.width / 2.0;
-    let top = px_of(Px(height)) / 2.0 - size.height;
     div()
         .id(("map", id.unsigned_abs()))
         .absolute()
@@ -132,8 +124,10 @@ pub(in crate::history) fn pin(
         .child(
             div()
                 .absolute()
-                .left(left)
-                .top(top)
+                .left(gpui::relative(0.5))
+                .top(gpui::relative(0.5))
+                .ml(-size.width / 2.0)
+                .mt(-size.height)
                 .child(icon(HISTORY_MAP_POINT))
                 .child(
                     div()

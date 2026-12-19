@@ -202,13 +202,14 @@ pub(in crate::history) fn picture(
     cx: &App,
 ) -> AnyElement {
     let Some(effect) = photo.effect.take() else {
-        return plain_picture(photo, corners, false, cx);
+        return plain_picture(photo, corners, cx);
     };
     let image = effect.image;
     // Over the messages around it, unclipped, as tdesktop's effects layer.
     div()
         .relative()
-        .child(plain_picture(photo, corners, false, cx))
+        .size_full()
+        .child(plain_picture(photo, corners, cx))
         .child(
             canvas(
                 |_, _, _| (),
@@ -234,47 +235,31 @@ pub(in crate::history) fn preview_picture(
     corners: Corners<Pixels>,
     cx: &App,
 ) -> AnyElement {
-    plain_picture(photo, corners, true, cx)
+    let (width, height) = (px_of(Px(photo.width)), px_of(Px(photo.height)));
+    div()
+        .w(width)
+        .max_w_full()
+        .aspect_ratio(width / height)
+        .child(plain_picture(photo, corners, cx))
+        .into_any_element()
 }
 
-fn plain_picture(photo: Photo, corners: Corners<Pixels>, fit: bool, cx: &App) -> AnyElement {
-    let (width, height) = (px_of(Px(photo.width)), px_of(Px(photo.height)));
+fn plain_picture(photo: Photo, corners: Corners<Pixels>, cx: &App) -> AnyElement {
     if let Some(frame) = photo.frame {
-        return playing(frame, corners)
-            .w(width)
-            .h(height)
-            .into_any_element();
+        return playing(frame, corners).size_full().into_any_element();
     }
     let Some(source) = photo.source else {
         let bg = photo.placeholder.map(|bg| color(cx, ColorRef::Palette(bg)));
         return div()
             .when_some(bg, |this, bg| this.bg(bg))
             .map(|this| rounded(this, corners))
-            .w(width)
-            .aspect_ratio(width / height)
-            .map(|view| {
-                if fit {
-                    view.max_w_full()
-                } else {
-                    view.h(height)
-                }
-            })
+            .size_full()
             .into_any_element();
     };
     let thumbnail = photo.thumbnail;
     let background = color(cx, ColorRef::Palette(ColorId::ImageBg));
-    // The box's own ratio, or gpui takes the image's and a still of another
-    // shape stretches the bubble past its height.
     cache::bounded(img(source), cx)
-        .w(width)
-        .map(|view| {
-            if fit {
-                view.max_w_full()
-            } else {
-                view.h(height)
-            }
-        })
-        .aspect_ratio(width / height)
+        .size_full()
         .object_fit(ObjectFit::Cover)
         .map(|this| rounded(this, corners))
         .with_loading(move || match thumbnail.clone() {

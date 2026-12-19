@@ -1,4 +1,4 @@
-//! Hand off recorded MP4s using TDLib's generated-file interface. Only
+//! Hand off application-owned temporary files using TDLib's generated-file interface. Only
 //! a complete, acknowledged local import releases the source; network
 //! uploads and retries subsequently read TDLib's own managed file.
 use std::fs;
@@ -61,7 +61,15 @@ impl Outbox {
         }
     }
 
+    pub(crate) fn new(directory: PathBuf) -> Self {
+        Self(directory.into())
+    }
+
     pub(crate) fn stage(&self, path: &Path) -> io::Result<Staged> {
+        self.stage_reader(fs::File::open(path)?)
+    }
+
+    pub(crate) fn stage_reader(&self, mut source: impl io::Read) -> io::Result<Staged> {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -73,7 +81,7 @@ impl Outbox {
             .prefix("")
             .rand_bytes(TOKEN_LENGTH)
             .tempfile_in(&self.0)?;
-        let size = io::copy(&mut fs::File::open(path)?, &mut file)?;
+        let size = io::copy(&mut source, &mut file)?;
         file.as_file().sync_all()?;
         let token = file
             .path()
@@ -94,9 +102,9 @@ impl Outbox {
 }
 
 impl Staged {
-    pub(crate) fn input(&self) -> InputFile {
+    pub(crate) fn input_named(&self, name: &str) -> InputFile {
         InputFile::Generated(InputFileGenerated {
-            original_path: "round.mp4".into(),
+            original_path: name.into(),
             conversion: self.conversion.clone(),
             expected_size: self.size,
         })
@@ -111,14 +119,14 @@ fn remove(path: &Path) {
     if let Err(e) = fs::remove_file(path)
         && e.kind() != io::ErrorKind::NotFound
     {
-        tracing::warn!(kind=?e.kind(), "could not remove a staged round");
+        tracing::warn!(kind=?e.kind(), "could not remove a staged upload");
     }
 }
 
 impl Session {
     #[must_use]
     pub fn with_round_outbox(mut self, directory: PathBuf) -> Self {
-        self.rounds = Some(Outbox(directory.into()));
+        self.rounds = Some(Outbox::new(directory));
         self
     }
 
@@ -164,7 +172,7 @@ impl ImportSink for Session {
                 error: (!complete).then(|| {
                     Box::new(Error {
                         code: 400,
-                        message: "Local video import failed".into(),
+                        message: "Local file import failed".into(),
                     })
                 }),
             })
@@ -212,7 +220,7 @@ mod tests {
         fs::write(&file, b"recorded video").unwrap();
         let outbox = Outbox(dir.path().join("one").into());
         let staged = outbox.stage(&file).unwrap();
-        let InputFile::Generated(input) = staged.input() else {
+        let InputFile::Generated(input) = staged.input_named("round.mp4") else {
             panic!("generated input required")
         };
         assert_eq!(input.expected_size, 14);
