@@ -1,6 +1,6 @@
 //! "Advanced" (`Settings::Advanced`): connection type, local storage and
 //! downloads.
-// shortcut: no auto-download, download path, window title, tray / Dock, spellchecker, data export, OpenGL or updates rows; with each one's step.
+// shortcut: no auto-download, download path, window title, tray / Dock, spellchecker, data export, OpenGL rows; with each one's step.
 
 use gpui::{
     App, Context, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
@@ -35,6 +35,8 @@ impl AdvancedPage {
             }
             cx.notify();
         });
+        cx.observe_global::<crate::update_ui::Control>(|_, cx| cx.notify())
+            .detach();
         let seen = env.store().read(cx).state().connection;
         let mut this = Self {
             env,
@@ -112,6 +114,28 @@ impl Render for AdvancedPage {
             MENU_ICON_DOWNLOAD,
         )
         .on_click(move |_, window, cx| env.open_downloads(window, cx));
+        use crate::update_ui::{Control, Phase, Request, request};
+        let phase = cx.global::<Control>().phase;
+        let updates = (phase != Phase::Disabled).then(|| {
+            let target = if phase == Phase::Available {
+                Request::Install
+            } else {
+                Request::Check
+            };
+            let title = if phase == Phase::Available {
+                key::lng_menu_update
+            } else {
+                key::lng_settings_check_now
+            };
+            let mut row = rows::button("advanced-updates", tr(cx, title), MENU_ICON_DOWNLOAD);
+            if phase.accepts(target) {
+                row = row.on_click(move |_, _, cx| request(cx, target));
+            }
+            if phase != Phase::Available {
+                row = row.label(phase.text(cx));
+            }
+            row
+        });
         div()
             .flex()
             .flex_col()
@@ -120,6 +144,7 @@ impl Render for AdvancedPage {
             .child(connection)
             .child(storage)
             .child(downloads)
+            .children(updates)
             .child(rows::skip())
     }
 }

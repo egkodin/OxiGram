@@ -303,6 +303,7 @@ impl Render for Notice {
                 cx,
             ))
             .child(notice)
+            .child(features::update_ui::pill(cx))
     }
 }
 
@@ -330,6 +331,38 @@ mod tests {
             set_tray_available(cx, tray_available);
             cx.global::<Desktop>().window.expect("main window")
         })
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    fn update_pill_on_the_startup_window_is_silent_when_current_and_installs_only_on_click(
+        cx: &mut TestAppContext,
+    ) {
+        use features::update_ui::{self, Phase, Request};
+        let handle = start(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (send, mut commands) = futures::channel::mpsc::unbounded();
+        cx.update(|cx| update_ui::enable(cx, send));
+        let draw = |v: &mut VisualTestContext| {
+            v.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(&mut visual);
+        assert!(visual.debug_bounds("desktop-update-pill").is_some());
+        cx.update(|cx| update_ui::set(cx, Phase::Current));
+        draw(&mut visual);
+        assert!(visual.debug_bounds("desktop-update-pill").is_none());
+        cx.update(|cx| update_ui::set(cx, Phase::Available));
+        draw(&mut visual);
+        let button = visual
+            .debug_bounds("desktop-update-pill")
+            .expect("available update action");
+        assert!(commands.try_recv().is_err());
+        visual.simulate_click(button.center(), Default::default());
+        assert_eq!(commands.try_recv(), Ok(Request::Install));
+        draw(&mut visual);
+        visual.simulate_click(button.center(), Default::default());
+        assert!(commands.try_recv().is_err());
+        assert!(!cx.has_pending_prompt());
     }
 
     #[gpui::test]

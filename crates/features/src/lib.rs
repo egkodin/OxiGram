@@ -6,6 +6,7 @@ pub use account::{accounts, store};
 mod chat_list;
 pub mod managed_proxy;
 pub mod settings;
+pub mod update_ui;
 pub(crate) use chat_list::{contacts_box, dialogs, recipients_box};
 mod overlay;
 pub use overlay::{boxes, layers, toast};
@@ -54,6 +55,7 @@ gpui::actions!(
 /// Installs the screens' globals and key bindings. Call after `ui::init`.
 pub fn init(cx: &mut App) {
     cx.set_global(Lang::default());
+    update_ui::init(cx);
     history::init_picture_cache(cx);
     layers::bind_keys(cx);
     boxes::bind_keys(cx);

@@ -3,7 +3,10 @@
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use features::update_ui::Phase;
 
 use anyhow::{Context as _, ensure};
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -55,6 +58,10 @@ fn verify_manifest(keys: &str, data: &[u8], signature: &[u8]) -> anyhow::Result<
         }
     }
     anyhow::bail!("release signature does not match a trusted publisher")
+}
+
+pub(super) fn enabled() -> bool {
+    PUBLIC_KEYS.is_some_and(|keys| !keys.trim().is_empty())
 }
 
 pub(super) fn check(suffix: &str, current: &Version) -> anyhow::Result<Option<Update>> {
@@ -126,13 +133,50 @@ impl Update {
         data
     }
 
-    pub(super) fn download(&self, path: &Path) -> anyhow::Result<File> {
-        download(&self.url, path, self.size, 300)?;
-        let mut file = File::open(path)?;
-        ensure!(
-            file.metadata()?.len() == self.size,
-            "incomplete update download"
-        );
+    pub(super) fn download(
+        &self,
+        path: &Path,
+        mut report: impl FnMut(Phase),
+    ) -> anyhow::Result<File> {
+        let mut file = File::options()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        let mut child = https_command(self.size, 300)
+            .args(["--output", "-", "--", &self.url])
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("starting the system HTTPS client")?;
+        let transfer = (|| {
+            let mut input = child
+                .stdout
+                .take()
+                .context("missing HTTPS response stream")?;
+            report(Phase::Downloading {
+                received: 0,
+                total: self.size,
+            });
+            let mut previous = Instant::now();
+            super::transfer::copy_archive(&mut input, &mut file, self.size, |received| {
+                if previous.elapsed() >= Duration::from_millis(200) || received == self.size {
+                    report(Phase::Downloading {
+                        received,
+                        total: self.size,
+                    });
+                    previous = Instant::now();
+                }
+            })?;
+            anyhow::Ok(())
+        })();
+        if transfer.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait()?;
+        transfer?;
+        ensure!(status.success(), "the HTTPS transfer failed");
+        report(Phase::Verifying);
+        file.rewind()?;
         let mut hash = Sha256::new();
         io::copy(&mut file, &mut hash)?;
         ensure!(
@@ -155,37 +199,41 @@ fn digest(hex: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-fn download(url: &str, path: &Path, limit: u64, seconds: u64) -> anyhow::Result<()> {
+fn https_command(limit: u64, seconds: u64) -> Command {
     let mut curl = if cfg!(windows) {
         super::quiet_command("curl.exe")
     } else {
         super::quiet_command("curl")
     };
-    let status = curl
-        .args([
-            "-q",
-            "--fail",
-            "--silent",
-            "--location",
-            "--max-redirs",
-            "4",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--connect-timeout",
-            "8",
-            "--user-agent",
-            USER_AGENT,
-            "--max-filesize",
-        ])
-        .arg(limit.to_string())
-        .arg("--max-time")
-        .arg(seconds.to_string())
+    curl.args([
+        "-q",
+        "--fail",
+        "--silent",
+        "--location",
+        "--max-redirs",
+        "4",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--connect-timeout",
+        "8",
+        "--user-agent",
+        USER_AGENT,
+        "--max-filesize",
+    ])
+    .arg(limit.to_string())
+    .arg("--max-time")
+    .arg(seconds.to_string())
+    .stderr(Stdio::null());
+    curl
+}
+
+fn download(url: &str, path: &Path, limit: u64, seconds: u64) -> anyhow::Result<()> {
+    let status = https_command(limit, seconds)
         .arg("--output")
         .arg(path)
         .args(["--", url])
-        .stderr(Stdio::null())
         .stdout(Stdio::null())
         .status()
         .context("starting the system HTTPS client")?;

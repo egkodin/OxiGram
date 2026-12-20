@@ -127,6 +127,7 @@ impl Package {
         &self,
         update: &Update,
         profile: Option<&Path>,
+        report: impl FnMut(features::update_ui::Phase),
     ) -> anyhow::Result<Prepared> {
         let replaced = self
             .launcher
@@ -162,7 +163,7 @@ impl Package {
             .context("creating a staging folder beside OxiGram")?;
         let staging = temporary.path();
         let archive_path = staging.join("download.zip");
-        let archive = update.download(&archive_path)?;
+        let archive = update.download(&archive_path, report)?;
         let (incoming, executable) = if self.launcher.is_some() {
             let name = self
                 .layout

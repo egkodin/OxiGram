@@ -329,7 +329,8 @@ impl Render for Root {
                         .items_center()
                         .justify_center()
                         .child(form.clone()),
-                );
+                )
+                .child(crate::update_ui::pill(cx));
         }
         self.lock = None;
         let root = match &self.screen {
@@ -353,6 +354,7 @@ impl Render for Root {
             .bg(color(cx, ColorRef::Palette(ColorId::WindowBg)))
             .children(title)
             .child(screen)
+            .child(crate::update_ui::pill(cx))
             .child(self.shared.layers.clone())
     }
 }
