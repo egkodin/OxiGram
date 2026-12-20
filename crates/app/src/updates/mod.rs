@@ -2,18 +2,23 @@
 
 mod install;
 mod releases;
+mod transfer;
 
 use std::ffi::OsStr;
 use std::process::Command;
 use std::time::Duration;
 
+use features::update_ui::{self, Phase, Request};
+use futures::{
+    StreamExt as _,
+    channel::mpsc,
+    future::{Either, select},
+};
 use gpui::{AnyWindowHandle, App, AsyncApp, PromptButton, PromptLevel};
 use i18n::key;
 
 use crate::{desktop, shutdown};
 
-const FIRST_CHECK: Duration = Duration::from_secs(20);
-const HIDDEN_RETRY: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
@@ -25,7 +30,9 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
     }
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
-        background.timer(FIRST_CHECK).await;
+        if !releases::enabled() {
+            return;
+        }
         let Some(package) = background
             .spawn(async { install::Package::current() })
             .await
@@ -35,36 +42,69 @@ pub(crate) fn schedule(cx: &mut App, profile: Option<std::path::PathBuf>) {
         let Some(suffix) = package.suffix() else {
             return;
         };
-        let mut offered = None;
+        let (send, mut requests) = mpsc::unbounded();
+        cx.update(|cx| update_ui::enable(cx, send));
+        let mut candidate = None;
+        let mut action = Request::Check;
         loop {
-            let version = package.version.clone();
-            let found = background
-                .spawn(async move { releases::check(suffix, &version) })
-                .await;
-            match found {
-                Ok(Some(update)) if offered.as_ref() != Some(&update.version) => {
-                    offered = Some(update.version.clone());
-                    let approved = loop {
-                        let Some(window) = desktop::wait_for_window(cx, &background).await else {
-                            return;
-                        };
-                        if let Some(approved) = offer(window, cx, &update).await {
-                            break approved;
+            if cx.update(|cx| shutdown::is_quitting(cx)) {
+                return;
+            }
+            match action {
+                Request::Check => {
+                    cx.update(|cx| update_ui::set(cx, Phase::Checking));
+                    let version = package.version.clone();
+                    match background
+                        .spawn(async move { releases::check(suffix, &version) })
+                        .await
+                    {
+                        Ok(found) => {
+                            candidate = found;
+                            cx.update(|cx| {
+                                update_ui::set(
+                                    cx,
+                                    if candidate.is_some() {
+                                        Phase::Available
+                                    } else {
+                                        Phase::Current
+                                    },
+                                )
+                            });
                         }
-                        background.timer(HIDDEN_RETRY).await;
-                    };
-                    if approved {
-                        install_with_retry(cx, &background, &package, &update, profile.clone())
+                        Err(error) => {
+                            tracing::debug!(%error, "checking for updates failed");
+                            // A transient recheck failure does not invalidate a signed offer.
+                            cx.update(|cx| {
+                                update_ui::set(
+                                    cx,
+                                    if candidate.is_some() {
+                                        Phase::Available
+                                    } else {
+                                        Phase::CheckFailed
+                                    },
+                                )
+                            });
+                        }
+                    }
+                }
+                Request::Install => {
+                    if let Some(update) = &candidate {
+                        install_with_retry(cx, &background, &package, update, profile.clone())
                             .await;
                         if cx.update(|cx| shutdown::is_quitting(cx)) {
                             return;
                         }
+                        cx.update(|cx| update_ui::set(cx, Phase::Available));
                     }
                 }
-                Err(error) => tracing::debug!(%error, "checking for updates failed"),
-                _ => {}
             }
-            background.timer(CHECK_INTERVAL).await;
+            let timer = background.timer(CHECK_INTERVAL);
+            futures::pin_mut!(timer);
+            action = match select(requests.next(), timer).await {
+                Either::Left((Some(action), _)) => action,
+                Either::Left((None, _)) => return,
+                Either::Right(_) => Request::Check,
+            };
         }
     })
     .detach();
@@ -81,10 +121,19 @@ async fn install_with_retry(
         let local = package.clone();
         let candidate = update.clone();
         let profile = profile.clone();
-        let result = match background
-            .spawn(async move { local.prepare(&candidate, profile.as_deref()) })
-            .await
-        {
+        cx.update(|cx| update_ui::set(cx, Phase::Preparing));
+        let (events, mut updates) = mpsc::unbounded();
+        let worker = background.spawn(async move {
+            local.prepare(&candidate, profile.as_deref(), |phase| {
+                let _ = events.unbounded_send(phase);
+            })
+        });
+        // Channel closes on every worker return. No polling/redraw timer runs
+        // while idle; byte reports are throttled on the transferring worker.
+        while let Some(phase) = updates.next().await {
+            cx.update(|cx| update_ui::set(cx, phase));
+        }
+        let result = match worker.await {
             Ok(prepared) => cx.update(|cx| {
                 if !shutdown::is_quitting(cx) {
                     prepared.launch()?;
@@ -98,6 +147,7 @@ async fn install_with_retry(
             Ok(()) => return,
             Err(error) => tracing::warn!(%error, "installing the update failed"),
         }
+        cx.update(|cx| update_ui::set(cx, Phase::InstallFailed));
         let Some(window) = desktop::wait_for_window(cx, background).await else {
             return;
         };
@@ -108,28 +158,6 @@ async fn install_with_retry(
         }
         return;
     }
-}
-
-async fn offer(
-    window: AnyWindowHandle,
-    cx: &mut AsyncApp,
-    update: &releases::Update,
-) -> Option<bool> {
-    let decision = window
-        .update(cx, |_, window, cx| {
-            use features::lang::{tr, tr_with};
-
-            let version = update.version.to_string();
-            let title = tr_with(cx, key::oxigram_update_available, &[("version", &version)]);
-            let detail = tr(cx, key::oxigram_update_detail);
-            let buttons = [
-                PromptButton::ok(tr(cx, key::oxigram_update_install)),
-                PromptButton::cancel(tr(cx, key::lng_cancel)),
-            ];
-            window.prompt(PromptLevel::Info, &title, Some(&detail), &buttons, cx)
-        })
-        .ok()?;
-    decision.await.ok().map(|choice| choice == 0)
 }
 
 #[derive(Debug, PartialEq, Eq)]
