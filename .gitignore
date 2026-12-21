@@ -6,6 +6,9 @@
 
 # Local secrets (API credentials); never commit.
 .env
+database-key
+database-key-id
+database-key.lock
 .env.*
 !.env.example
 

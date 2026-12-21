@@ -340,7 +340,7 @@ async fn database_error(cx: &mut AsyncApp) {
     startup_error(
         cx,
         "OxiGram cannot unlock the local database",
-        "Unlock the system credential store and restart OxiGram. Keep the profile and its original key together.",
+        "Restore the original database-key file in the account folder and check its permissions. For older profiles, see the migration instructions in docs/build.md.",
     ).await;
 }
 

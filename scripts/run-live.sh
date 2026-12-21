@@ -4,9 +4,6 @@
 # root (mode 600):
 #   OXIGRAM_API_ID=...
 #   OXIGRAM_API_HASH=...
-# or, without it, from the macOS login Keychain:
-#   security add-generic-password -U -a oxigram -s oxigram.api_id -w
-#   security add-generic-password -U -a oxigram -s oxigram.api_hash -w
 # They are never printed or logged.
 # Usage: scripts/run-live.sh [--debug] [log file]
 # OXIGRAM_WITHHOLD_VIEWS=1 (the default here) browses without reading messages.
@@ -25,13 +22,8 @@ if [ -f .env ]; then
     . ./.env
     set +a
 fi
-secret() {
-    security find-generic-password -a oxigram -s "$1" -w 2>/dev/null || true
-}
-OXIGRAM_API_ID="${OXIGRAM_API_ID:-$(secret oxigram.api_id)}"
-OXIGRAM_API_HASH="${OXIGRAM_API_HASH:-$(secret oxigram.api_hash)}"
-if [ -z "$OXIGRAM_API_ID" ] || [ -z "$OXIGRAM_API_HASH" ]; then
-    echo "OXIGRAM_API_ID or OXIGRAM_API_HASH is missing (.env or Keychain)" >&2
+if [ -z "${OXIGRAM_API_ID:-}" ] || [ -z "${OXIGRAM_API_HASH:-}" ]; then
+    echo "Set OXIGRAM_API_ID and OXIGRAM_API_HASH in .env or the environment" >&2
     exit 1
 fi
 export OXIGRAM_API_ID OXIGRAM_API_HASH

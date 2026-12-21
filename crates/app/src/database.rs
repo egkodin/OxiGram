@@ -1,9 +1,6 @@
-//! One OS credential per TDLib profile. Only the random lookup id is on disk.
+//! One local database key per profile, shared with the archive key derivation.
 use anyhow::{Context as _, ensure};
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use model::{Parameters, Secret, Session};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -19,46 +16,44 @@ fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn entry(id: &str) -> anyhow::Result<keyring::Entry> {
-    ensure!(
-        URL_SAFE_NO_PAD.decode(id)?.len() == 16,
-        "invalid credential id"
-    );
-    keyring::Entry::new("OxiGram.TDLib", id).context("opening system key store")
-}
-
-fn load(id: &str) -> anyhow::Result<Secret> {
-    let value = entry(id)?
-        .get_password()
-        .context("unlocking database credential")?;
-    ensure!(
-        STANDARD.decode(&value)?.len() == 32,
-        "invalid database credential"
-    );
-    Ok(Secret::new(value))
-}
-
-fn write_marker(path: &Path, id: &str, pending: bool) -> anyhow::Result<()> {
+fn key_file(path: &Path, key: &Secret, pending: bool) -> anyhow::Result<tempfile::NamedTempFile> {
     let mut file =
         tempfile::NamedTempFile::new_in(path.parent().context("missing profile directory")?)?;
     if pending {
         file.write_all(b"migrate:")?;
     }
-    file.write_all(id.as_bytes())?;
+    file.write_all(key.expose().as_bytes())?;
     file.as_file().sync_all()?;
-    file.persist(path)?;
-    Ok(())
+    Ok(file)
 }
 
-fn marker(path: &Path) -> anyhow::Result<(String, bool)> {
+fn read_key(path: &Path) -> anyhow::Result<(Secret, bool)> {
+    let metadata = path.symlink_metadata()?;
+    ensure!(
+        metadata.is_file() && metadata.len() <= 64,
+        "invalid profile key file"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        ensure!(
+            metadata.permissions().mode() & 0o077 == 0,
+            "profile key must be private"
+        );
+    }
     let mut value = String::new();
     std::fs::File::open(path)?
-        .take(100)
+        .take(65)
         .read_to_string(&mut value)?;
-    Ok(match value.strip_prefix("migrate:") {
-        Some(id) => (id.to_owned(), true),
-        None => (value, false),
-    })
+    let value = value.trim_end_matches(['\r', '\n']);
+    let (key, pending) = value
+        .strip_prefix("migrate:")
+        .map_or((value, false), |key| (key, true));
+    ensure!(
+        key.len() == 44 && STANDARD.decode(key)?.len() == 32,
+        "invalid database key"
+    );
+    Ok((Secret::new(key), pending))
 }
 
 pub(super) fn prepare(dir: &Path) -> anyhow::Result<Database> {
@@ -76,7 +71,7 @@ pub(super) fn prepare(dir: &Path) -> anyhow::Result<Database> {
             }
         }
     }
-    let path = root.join("database-key-id");
+    let path = root.join("database-key");
     let lock = std::fs::File::options()
         .create(true)
         .truncate(false)
@@ -85,17 +80,18 @@ pub(super) fn prepare(dir: &Path) -> anyhow::Result<Database> {
         .open(root.join("database-key.lock"))?;
     lock.try_lock().context("profile key is being prepared")?;
     if !path.try_exists()? {
-        let legacy = dir.try_exists()? && dir.read_dir()?.next().transpose()?.is_some();
-        let id = URL_SAFE_NO_PAD.encode(random::<16>()?);
+        // An older installation may still need its original key for both databases.
+        ensure!(
+            !root.join("database-key-id").try_exists()?,
+            "original database key required"
+        );
+        let legacy = dir.read_dir()?.next().transpose()?.is_some();
         let key = Secret::new(STANDARD.encode(random::<32>()?));
-        let credential = entry(&id)?;
-        credential.set_password(key.expose())?;
-        ensure!(load(&id)? == key, "credential read-back failed");
-        write_marker(&path, &id, legacy)?;
+        key_file(&path, &key, legacy)?.persist_noclobber(&path)?;
     }
-    let (id, legacy) = marker(&path)?;
+    let (key, legacy) = read_key(&path)?;
     Ok(Database {
-        key: load(&id)?,
+        key,
         pending: legacy.then_some(path),
     })
 }
@@ -126,9 +122,8 @@ impl Database {
             if rekey {
                 session.encrypt_database(&self.key).await?;
             }
-            let (id, _) = marker(&path)?;
-            ensure!(load(&id)? == self.key, "profile key changed");
-            write_marker(&path, &id, false)?;
+            ensure!(read_key(&path)?.0 == self.key, "profile key changed");
+            key_file(&path, &self.key, false)?.persist(&path)?;
         }
         Ok(())
     }
@@ -224,13 +219,18 @@ mod tests {
         let p = parameters(&temp);
         let dir = |name: &str| temp.path().join(name).to_string_lossy().into_owned();
         let runtime = tg::Runtime::start().unwrap();
-        let key = Secret::new(STANDARD.encode([9; 32]));
+        let db_dir = std::path::Path::new(&p.database_directory);
+        let key = super::prepare(db_dir).unwrap().key;
         let mut results = Vec::new();
         for step in 0..3 {
             let (client, mut updates) = runtime.create_client();
             let session = Session::new(client.clone());
-            let empty = Secret::default();
-            let first = block_on(session.set_parameters(&p, if step == 1 { &empty } else { &key }));
+            let attempt = if step == 1 {
+                Secret::default()
+            } else {
+                super::prepare(db_dir).unwrap().key
+            };
+            let first = block_on(session.set_parameters(&p, &attempt));
             results.push(first);
             block_on(client.request(&Close {})).unwrap();
             block_on(async { while updates.next().await.is_some() {} });
@@ -267,12 +267,47 @@ mod tests {
     }
 
     #[test]
+    fn local_key_survives_restart_and_corruption_is_not_overwritten() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("tdata");
+        let db = super::prepare(&dir).unwrap();
+        assert!(db.pending.is_none());
+        assert!(super::prepare(&dir).unwrap().key == db.key);
+        let path = root.path().join("database-key");
+        std::fs::write(&path, "broken").unwrap();
+        assert!(super::prepare(&dir).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"broken");
+    }
+
+    #[test]
+    fn old_profile_requires_its_original_key() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("tdata");
+        std::fs::write(root.path().join("database-key-id"), "lookup").unwrap();
+        assert!(super::prepare(&dir).is_err());
+        let path = root.path().join("database-key");
+        assert!(!path.exists());
+        let key = Secret::new(STANDARD.encode([9; 32]));
+        super::key_file(&path, &key, false)
+            .unwrap()
+            .persist(&path)
+            .unwrap();
+        assert!(super::prepare(&dir).unwrap().key == key);
+    }
+
+    #[test]
     fn only_a_pending_migration_permits_a_legacy_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("id");
-        super::write_marker(&path, "lookup", true).unwrap();
-        assert_eq!(super::marker(&path).unwrap(), ("lookup".into(), true));
-        super::write_marker(&path, "lookup", false).unwrap();
-        assert_eq!(super::marker(&path).unwrap(), ("lookup".into(), false));
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("tdata");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("legacy"), []).unwrap();
+        let db = super::prepare(&dir).unwrap();
+        let path = db.pending.unwrap();
+        super::key_file(&path, &db.key, false)
+            .unwrap()
+            .persist(&path)
+            .unwrap();
+        let reopened = super::prepare(&dir).unwrap();
+        assert!(reopened.pending.is_none() && reopened.key == db.key);
     }
 }

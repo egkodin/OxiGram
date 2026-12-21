@@ -1,4 +1,4 @@
-//! Optional local UI lock, independent of the TDLib key in the OS vault.
+//! Optional local UI lock, independent of the TDLib key in the profile.
 use crate::account::lock::{Action, Lock, begin, enabled, finish};
 use crate::{Layers, lang::tr};
 use gpui::{
