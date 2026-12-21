@@ -20,8 +20,8 @@ use style::layers::BOX_RADIUS;
 use ui::{color, font, font_height, icon_size};
 
 use crate::history::HistoryView;
+use crate::history::attach::Compression;
 use crate::history::attach::{Pasted, is_media_path};
-use crate::history::send_files_box::Compression;
 use crate::lang::tr;
 use crate::px_of;
 

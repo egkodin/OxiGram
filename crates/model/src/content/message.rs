@@ -5,6 +5,10 @@ use td_api::enums::{
     MessageOrigin, MessageReplyTo, MessageSchedulingState, MessageSelfDestructType,
     MessageSendingState, MessageTopic,
 };
+use td_api::types::{
+    MessageSchedulingStateSendAtDate, MessageSchedulingStateSendWhenOnline,
+    MessageTopicSavedMessages, MessageTopicThread,
+};
 
 use crate::file::{Dimensions, File, Minithumbnail};
 pub use crate::ids::Sender;
@@ -86,6 +90,38 @@ pub enum Schedule {
     At(i32),
     /// Once the other user comes online.
     WhenOnline,
+}
+
+impl Schedule {
+    pub(crate) fn to_td(self) -> MessageSchedulingState {
+        match self {
+            Self::At(date) => {
+                MessageSchedulingState::SendAtDate(MessageSchedulingStateSendAtDate {
+                    send_date: date,
+                    repeat_period: 0,
+                })
+            }
+            Self::WhenOnline => {
+                MessageSchedulingState::SendWhenOnline(MessageSchedulingStateSendWhenOnline {})
+            }
+        }
+    }
+}
+
+impl Topic {
+    pub(crate) fn to_td(self) -> MessageTopic {
+        match self {
+            Self::Forum(forum_topic_id) => {
+                MessageTopic::Forum(td_api::types::MessageTopicForum { forum_topic_id })
+            }
+            Self::Thread(message) => MessageTopic::Thread(MessageTopicThread {
+                message_thread_id: message.0,
+            }),
+            Self::Saved(topic) => MessageTopic::SavedMessages(MessageTopicSavedMessages {
+                saved_messages_topic_id: topic.0,
+            }),
+        }
+    }
 }
 
 impl Schedule {

@@ -155,15 +155,7 @@ impl Pending {
     pub(super) fn begin(self) -> io::Result<Camera> {
         #[cfg(target_os = "macos")]
         {
-            let mut camera = self.prepared?;
-            camera
-                .process
-                .0
-                .stdin
-                .as_mut()
-                .ok_or(io::ErrorKind::BrokenPipe)?
-                .write_all(b"record\n")?;
-            Ok(camera)
+            self.prepared?.begin_recording()
         }
         #[cfg(not(target_os = "macos"))]
         Camera::start()
@@ -171,6 +163,17 @@ impl Pending {
 }
 
 impl Camera {
+    #[cfg(target_os = "macos")]
+    fn begin_recording(mut self) -> io::Result<Self> {
+        self.process
+            .0
+            .stdin
+            .as_mut()
+            .ok_or(io::ErrorKind::BrokenPipe)?
+            .write_all(b"record\n")?;
+        Ok(self)
+    }
+
     #[cfg(not(target_os = "macos"))]
     pub(super) fn start() -> io::Result<Self> {
         let mut command = capture_command(executable()?);

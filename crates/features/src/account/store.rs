@@ -577,7 +577,7 @@ mod tests {
             prefix: Default::default(),
         };
         let mut emoji = EmojiCache::default();
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         for id in 0..10_000 {
             let key = EmojiKey::Custom(CustomEmojiId(i64::from(id)));
             let still = file(id + 10_000);
@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn emoji_cache_keeps_recent_and_pending_entries_and_fetches_evicted_ones_again() {
         let mut emoji = EmojiCache::default();
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         let cold = EmojiKey::Animated("❄️".to_owned());
         let hot = EmojiKey::Animated("🔥".to_owned());
         let pending = EmojiKey::Animated("⌛".to_owned());

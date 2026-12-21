@@ -404,6 +404,7 @@ mod tests {
 
     #[gpui::test]
     fn reusing_a_slot_discards_the_previous_session(cx: &mut gpui::TestAppContext) {
+        let _receiver = crate::TDLIB_TEST.lock().unwrap();
         let runtime = tg::Runtime::start().unwrap();
         // Allocate real client IDs, without parameters or a login.
         let new_session = || {

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
+use super::event::{ConnectionState, Event, UnreadMessages};
 use crate::auth::{self, Terms, TermsId};
 use crate::chats::{ChatDirectory, Chats};
 use crate::downloads::Downloads;
-use crate::event::{ConnectionState, Event, UnreadMessages};
 use crate::history::{History, Page};
 use crate::ids::{ChatId, UserId};
 use crate::message::Message;

@@ -23,7 +23,7 @@ use style::widgets::DEFAULT_PEER_LIST;
 use ui::{BoxFrame, RoundButton, Userpic, color, font, font_height};
 
 use crate::Store;
-use crate::history::reactions::{emoji, picture};
+use crate::history::reaction_icon::{emoji, picture};
 use crate::history::sender_face;
 use crate::lang::{group_digits, strings, tr};
 use crate::layers::{Dismiss, Layers};

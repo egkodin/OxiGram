@@ -158,6 +158,7 @@ mod tests {
         use model::proxies::{Proxy, ProxyKind};
         use std::net::{Ipv4Addr, TcpListener};
 
+        let _receiver = crate::TDLIB_TEST.lock().unwrap();
         tg::execute(&SetLogVerbosityLevel {
             new_verbosity_level: 0,
         })
@@ -211,6 +212,7 @@ mod tests {
     #[test]
     #[ignore = "disposable local TDLib database, no account"]
     fn encrypted_database_reopens_only_with_its_key() {
+        let _receiver = crate::TDLIB_TEST.lock().unwrap();
         tg::execute(&SetLogVerbosityLevel {
             new_verbosity_level: 0,
         })

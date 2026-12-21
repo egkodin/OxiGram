@@ -654,7 +654,7 @@ mod tests {
 
     #[test]
     fn players_off_screen_close_when_due_or_beyond_the_cap() {
-        let now = Instant::now();
+        let now = *crate::TEST_EPOCH;
         let keys: Vec<Key> = (0..40)
             .map(|instance| Key::new(Path::new("a.tgs"), (10.0, 10.0), 1.0, instance))
             .collect();
@@ -673,7 +673,7 @@ mod tests {
     }
 
     fn ready(play: Play, frames: u32) -> Player {
-        let mut player = Player::new(play, Instant::now());
+        let mut player = Player::new(play, *crate::TEST_EPOCH);
         player.opened = Opened::Ready(media::lottie::Info {
             id: test_id(),
             frames,
@@ -706,16 +706,16 @@ mod tests {
             index: 0,
             image: None,
         });
-        assert!(player.is_moving(Instant::now()));
-        player.seen = Instant::now() - SEEN_GRACE * 2;
-        assert!(!player.is_moving(Instant::now()));
-        assert!(!ready(Play::Still, 60).is_moving(Instant::now()));
+        assert!(player.is_moving(*crate::TEST_EPOCH));
+        player.seen = *crate::TEST_EPOCH - SEEN_GRACE * 2;
+        assert!(!player.is_moving(*crate::TEST_EPOCH));
+        assert!(!ready(Play::Still, 60).is_moving(*crate::TEST_EPOCH));
     }
 
     #[test]
     fn a_replayed_player_waits_for_frame_zero_before_advancing() {
         let mut player = ready(Play::Once, 60);
-        assert!(!player.is_moving(Instant::now()));
+        assert!(!player.is_moving(*crate::TEST_EPOCH));
         player.advance(Duration::from_secs(2));
         player.shown = Some(ShownFrame {
             index: 59,
@@ -725,12 +725,12 @@ mod tests {
         let _ = player.restart();
         assert_eq!(player.due(), Some(0));
         assert!(!player.is_done);
-        assert!(!player.is_moving(Instant::now()));
+        assert!(!player.is_moving(*crate::TEST_EPOCH));
         player.shown = Some(ShownFrame {
             index: 0,
             image: None,
         });
-        assert!(player.is_moving(Instant::now()));
+        assert!(player.is_moving(*crate::TEST_EPOCH));
     }
 
     #[test]

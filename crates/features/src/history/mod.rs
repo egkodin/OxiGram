@@ -2,62 +2,54 @@
 //! pinned to the bottom that loads older and newer pages as the user
 //! scrolls toward them.
 
-mod browsing;
-use crate::presentation::date_format;
-use browsing::{
-    calendar, chat_search, dates, gestures, jump, pinned, pinned_section, pull_next, scroll_date,
-    sponsored, thread_section, top_bar, unread,
-};
-use jiff::ZonedDateTime;
-pub(crate) use thread_section::Section;
-mod writing;
-use writing::{
-    attach, drafts, drop_area, field_bar, schedule_box, send_files_box, send_menu, voice,
-};
-mod picker;
-use picker::EmojiPanel;
-mod attachments;
-use attachments::{
-    animated, documents, file_row, inline_video, media_video, media_view, picture, round_seek,
-    video, view_once,
-};
-mod rows;
-use rows::{
-    album, authors, body, bubble, comments, headers, inline_emoji, large_emoji, location, photo,
-    web_page,
-};
 mod actions;
-use actions::{
-    reacting, reaction_motion, reactions, reactions_box, read_date, selection, userpics_row,
-    who_reacted,
-};
+mod attachments;
+mod browsing;
 mod contact_status;
-mod grouped_layout;
+mod jump;
 pub(crate) mod layout;
-use layout::pills;
-pub(crate) use media_view::{Entry as MediaEntry, Kind as MediaKind, open as open_media};
-use picture::cache as picture_cache;
-pub(crate) use picture_cache::init as init_picture_cache;
-
-pub(crate) fn release_window_caches(cx: &mut gpui::App) {
-    picture_cache::init(cx);
-    media_video::release_window_cache(cx);
-}
-
-use rows::content::{checklist, contact, poll, special};
+mod picker;
+mod rows;
 mod seen;
 mod spoiler;
 mod sync;
 mod text;
-use attachments::voice_note::transcription;
 mod waveform;
+mod writing;
+
+use actions::{
+    gestures, reacting, reaction_motion, reactions, reactions_box, read_date, selection,
+    userpics_row, who_reacted,
+};
+use attachments::{
+    animated, documents, file_row, inline_video, media_video, media_view, picture, round_seek,
+    transcription, video, view_once,
+};
+use browsing::{
+    calendar, chat_search, dates, pinned, pinned_section, pull_next, scroll_date, thread_section,
+    unread,
+};
+use bubble::special;
+use layout::{grouped_layout, headers, pills, reaction_icon, top_bar};
+use picker::EmojiPanel;
+use picture::cache as picture_cache;
+use rows::content::{checklist, contact, poll};
+use rows::{
+    album, authors, body, bubble, comments, inline_emoji, large_emoji, location, photo, sponsored,
+    web_page,
+};
+use writing::{attach, drafts, drop_area, field_bar, schedule_box, send_menu, voice};
 
 pub use actions::preset_message_abilities;
+pub(crate) use layout::short_count;
+pub(crate) use media_view::{Entry as MediaEntry, Kind as MediaKind, open as open_media};
+pub(crate) use picture_cache::init as init_picture_cache;
+pub(crate) use text::Link;
 pub use voice::preset_voice_samples;
 
-pub(crate) use self::layout::short_count;
-pub(crate) use self::text::Link;
-
+use crate::dialogs::photo_userpic;
+use crate::presentation::date_format;
+use jiff::ZonedDateTime;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -69,18 +61,54 @@ use gpui::{
     Pixels, Point, Render, SharedString, Styled, Subscription, Window, div, list, px,
 };
 use model::history::Page;
-use model::message::{Content, Message, Service, Topic};
+use model::message::{Content, Message, Sender, Service, Topic};
 use model::thread::Key;
 use model::{ChatId, FileId, MessageId, State};
 use style::color::{ColorId, ColorRef};
 use ui::{PopupMenu, color};
 
-use self::authors::{sender_color, sender_face};
+use self::authors::sender_color;
 use self::bubble::{Item, Run};
 use crate::Store;
 use crate::lang::strings;
 use crate::layers::Layers;
 use crate::message_presentation::{Replied, service};
+
+pub(crate) fn release_window_caches(cx: &mut gpui::App) {
+    picture_cache::init(cx);
+    media_video::release_window_cache(cx);
+}
+
+/// A sender's name, color and userpic, with the photo file to download.
+pub(in crate::history) fn sender_face(
+    chats: model::chats::ChatDirectory<'_>,
+    sender: Sender,
+) -> Option<(String, i32, (ui::UserpicSource, Option<FileId>))> {
+    match sender {
+        Sender::User(id) => {
+            let user = chats.user(id)?;
+            let name = user.name();
+            let userpic = photo_userpic(chats, user.photo.as_ref(), user.accent_color, &name);
+            Some((name, user.accent_color, userpic))
+        }
+        Sender::Chat(id) => {
+            let chat = chats.chat(id)?;
+            let userpic = photo_userpic(chats, chat.photo.as_ref(), chat.accent_color, &chat.title);
+            Some((chat.title.clone(), chat.accent_color, userpic))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Section {
+    Comments(Box<model::thread::Thread>),
+    Forum {
+        chat: model::ChatId,
+        topic: i32,
+        title: String,
+        target: Option<model::MessageId>,
+    },
+}
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -980,5 +1008,24 @@ impl Render for HistoryView {
             .children(can_attach.then(|| self.voice_overlay(cx)).flatten())
             .children(self.menu_overlay(window, cx))
             .into_any_element()
+    }
+}
+
+impl HistoryView {
+    /// A Premium feature's title and what it gives, for a user without it.
+    // shortcut: a plain box instead of the Premium preview with its video and subscribe button; with Premium (M13).
+    pub(in crate::history) fn show_premium_feature(
+        &self,
+        (title, about): (i18n::Key, i18n::Key),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::{
+            boxes::{self, ConfirmArgs},
+            lang::tr,
+        };
+        let mut args = ConfirmArgs::new(ui::Markup::plain(tr(cx, about)));
+        args.title = Some(tr(cx, title));
+        boxes::confirm(&self.layers, args, window, cx);
     }
 }

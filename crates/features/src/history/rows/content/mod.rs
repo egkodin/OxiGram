@@ -3,4 +3,3 @@
 pub(in crate::history) mod checklist;
 pub(in crate::history) mod contact;
 pub(in crate::history) mod poll;
-pub(in crate::history) mod special;

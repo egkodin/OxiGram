@@ -464,26 +464,6 @@ mod tests {
     use td_api::enums::OptionValue;
 
     #[test]
-    #[ignore = "offline shutdown timing probe"]
-    fn close_last_client_then_stop_receiver() {
-        let runtime = Runtime::start().expect("receive runtime");
-        for _ in 0..2 {
-            let (client, mut updates) = runtime.create_client();
-            futures::executor::block_on(async {
-                client
-                    .request(&td_api::functions::Close {})
-                    .await
-                    .expect("close client");
-                while updates.next().await.is_some() {}
-            });
-        }
-        thread::sleep(Duration::from_millis(50));
-        let start = std::time::Instant::now();
-        runtime.stopper().stop();
-        println!("last client closed to receiver stop: {:?}", start.elapsed());
-    }
-
-    #[test]
     fn a_full_mailbox_requests_exactly_one_resync_and_keeps_close() {
         let (mut queue, mut updates) = mailbox();
         let event = || {

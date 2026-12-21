@@ -6,17 +6,14 @@ use std::future::Future;
 use std::ops::Range;
 
 use td_api::enums::{
-    DraftMessageContent, InputMessageContent, InputMessageReplyTo, MessageSchedulingState,
-    MessageTopic, TextEntityType,
+    DraftMessageContent, InputMessageContent, InputMessageReplyTo, TextEntityType,
 };
 use td_api::functions::{
     EditMessageText, ForwardMessages, SendBotStartMessage, SendMessage, SetChatDraftMessage,
 };
 use td_api::types::{
     DraftMessage, DraftMessageContentText, FormattedText, InputMessageReplyToMessage,
-    InputMessageText, MessageSchedulingStateSendAtDate, MessageSchedulingStateSendWhenOnline,
-    MessageSendOptions, MessageTopicSavedMessages, MessageTopicThread, TextEntity,
-    TextEntityTypeCustomEmoji,
+    InputMessageText, MessageSendOptions, TextEntity, TextEntityTypeCustomEmoji,
 };
 
 use crate::ids::{ChatId, CustomEmojiId, MessageId, UserId};
@@ -70,38 +67,6 @@ impl SendOptions {
             sending_id: 0,
             only_preview: false,
         }))
-    }
-}
-
-impl Schedule {
-    pub(crate) fn to_td(self) -> MessageSchedulingState {
-        match self {
-            Self::At(date) => {
-                MessageSchedulingState::SendAtDate(MessageSchedulingStateSendAtDate {
-                    send_date: date,
-                    repeat_period: 0,
-                })
-            }
-            Self::WhenOnline => {
-                MessageSchedulingState::SendWhenOnline(MessageSchedulingStateSendWhenOnline {})
-            }
-        }
-    }
-}
-
-impl Topic {
-    pub(crate) fn to_td(self) -> MessageTopic {
-        match self {
-            Self::Forum(forum_topic_id) => {
-                MessageTopic::Forum(td_api::types::MessageTopicForum { forum_topic_id })
-            }
-            Self::Thread(message) => MessageTopic::Thread(MessageTopicThread {
-                message_thread_id: message.0,
-            }),
-            Self::Saved(topic) => MessageTopic::SavedMessages(MessageTopicSavedMessages {
-                saved_messages_topic_id: topic.0,
-            }),
-        }
     }
 }
 
@@ -211,21 +176,15 @@ impl Session {
         (text, emoji): (&str, &[CustomEmojiSpan]),
         options: SendOptions,
     ) -> impl Future<Output = Result<(), RequestError>> + Send + use<> {
-        let requests: Vec<_> = split_for_sending(text, MAX_MESSAGE_LENGTH, emoji)
-            .into_iter()
-            .enumerate()
-            .map(|(index, part)| {
+        let requests: Vec<_> = text_parts(text, emoji)
+            .map(|part| {
                 self.client().request(&SendMessage {
                     chat_id: chat.0,
                     topic_id: topic.map(|topic| Box::new(topic.to_td())),
                     reply_to: reply(reply_to),
                     options: options.to_td(),
                     reply_markup: None,
-                    // The draft goes with the first part.
-                    input_message_content: Box::new(input_text(
-                        custom_emoji(text, part, emoji),
-                        index == 0,
-                    )),
+                    input_message_content: Box::new(part),
                 })
             })
             .collect();
@@ -237,6 +196,17 @@ impl Session {
             Ok(())
         }
     }
+}
+
+/// Only the first part clears the draft.
+fn text_parts<'a>(
+    text: &'a str,
+    emoji: &'a [CustomEmojiSpan],
+) -> impl Iterator<Item = InputMessageContent> + 'a {
+    split_for_sending(text, MAX_MESSAGE_LENGTH, emoji)
+        .into_iter()
+        .enumerate()
+        .map(move |(index, part)| input_text(custom_emoji(text, part, emoji), index == 0))
 }
 
 /// A plain reply to `message` in the same chat.
@@ -251,24 +221,28 @@ pub(crate) fn reply(message: Option<MessageId>) -> Option<Box<InputMessageReplyT
     })
 }
 
+impl CustomEmojiSpan {
+    fn entity_in(&self, text: &str, part: &Range<usize>) -> Option<TextEntity> {
+        let range = &self.range;
+        if range.start < part.start || range.end > part.end || range.is_empty() {
+            return None;
+        }
+        let offset = text.get(part.start..range.start)?.encode_utf16().count();
+        let length = text.get(range.clone())?.encode_utf16().count();
+        Some(TextEntity {
+            offset: i32::try_from(offset).ok()?,
+            length: i32::try_from(length).ok()?,
+            r#type: Box::new(TextEntityType::CustomEmoji(TextEntityTypeCustomEmoji {
+                custom_emoji_id: self.id.0,
+            })),
+        })
+    }
+}
+
 fn custom_emoji(text: &str, part: Range<usize>, emoji: &[CustomEmojiSpan]) -> FormattedText {
     let entities = emoji
         .iter()
-        .filter_map(|span| {
-            let range = &span.range;
-            if range.start < part.start || range.end > part.end || range.is_empty() {
-                return None;
-            }
-            let offset = text.get(part.start..range.start)?.encode_utf16().count();
-            let length = text.get(range.clone())?.encode_utf16().count();
-            Some(TextEntity {
-                offset: i32::try_from(offset).ok()?,
-                length: i32::try_from(length).ok()?,
-                r#type: Box::new(TextEntityType::CustomEmoji(TextEntityTypeCustomEmoji {
-                    custom_emoji_id: span.id.0,
-                })),
-            })
-        })
+        .filter_map(|span| span.entity_in(text, &part))
         .collect();
     FormattedText {
         text: text[part].to_owned(),
@@ -282,6 +256,28 @@ fn input_text(text: FormattedText, clear_draft: bool) -> InputMessageContent {
         link_preview_options: None,
         clear_draft,
     })
+}
+
+fn preferred_break(head: &str) -> usize {
+    head.rfind('\n')
+        .or_else(|| head.rfind(char::is_whitespace))
+        .filter(|cut| *cut > 0)
+        .unwrap_or(head.len())
+}
+
+fn before_crossing_emoji(text: &str, start: usize, cut: usize, emoji: &[CustomEmojiSpan]) -> usize {
+    emoji
+        .iter()
+        .filter_map(|span| {
+            let range = &span.range;
+            (start < range.start
+                && range.start < start + cut
+                && range.end > start + cut
+                && text.is_char_boundary(range.start))
+            .then(|| range.start - start)
+        })
+        .min()
+        .unwrap_or(cut)
 }
 
 /// Cuts at the last line break or space before the UTF-16 limit.
@@ -298,24 +294,8 @@ fn split_for_sending(text: &str, max: usize, emoji: &[CustomEmojiSpan]) -> Vec<R
             parts.push(start..start + rest.len());
             break;
         }
-        let head = &rest[..limit];
-        let cut = head
-            .rfind('\n')
-            .or_else(|| head.rfind(char::is_whitespace))
-            .filter(|cut| *cut > 0)
-            .unwrap_or(limit);
-        let cut = emoji
-            .iter()
-            .filter_map(|span| {
-                let range = &span.range;
-                (start < range.start
-                    && range.start < start + cut
-                    && range.end > start + cut
-                    && text.is_char_boundary(range.start))
-                .then(|| range.start - start)
-            })
-            .min()
-            .unwrap_or(cut);
+        let cut = preferred_break(&rest[..limit]);
+        let cut = before_crossing_emoji(text, start, cut, emoji);
         parts.push(start..start + rest[..cut].trim_end().len());
         let next = rest[cut..].trim_start();
         start += rest.len() - next.len();
@@ -340,6 +320,20 @@ fn utf16_prefix(text: &str, max: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use td_api::enums::MessageSchedulingState;
+
+    #[test]
+    fn only_the_first_part_clears_the_draft() {
+        let text = "a".repeat(MAX_MESSAGE_LENGTH + 1);
+        let mut parts = text_parts(&text, &[]);
+        for expected in [true, false] {
+            let Some(InputMessageContent::InputMessageText(part)) = parts.next() else {
+                panic!("expected a text part");
+            };
+            assert_eq!(part.clear_draft, expected);
+        }
+        assert!(parts.next().is_none());
+    }
 
     #[test]
     fn only_tagged_emoji_become_entities_even_after_trimming_and_splitting() {

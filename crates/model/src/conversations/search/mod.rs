@@ -1,6 +1,8 @@
 //! Chat list search requests (`Dialogs::Widget` search): known chats,
 //! public chats and messages in all chats.
 
+pub mod saved_tags;
+
 use std::future::Future;
 
 use futures::FutureExt as _;

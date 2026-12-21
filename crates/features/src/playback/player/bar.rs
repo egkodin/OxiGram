@@ -272,7 +272,7 @@ fn time(sound: &Sound, cx: &App) -> AnyElement {
         .text_size(px_of(label.font.size))
         .line_height(font_height(label.font))
         .text_color(color(cx, label.text_fg))
-        .child(crate::player::duration_text(seconds))
+        .child(crate::file_sizes::duration_text(seconds))
         .into_any_element()
 }
 

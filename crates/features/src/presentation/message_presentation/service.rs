@@ -9,11 +9,7 @@ use model::user::UserKind;
 
 use super::Replied;
 use super::preview::content as content_preview;
-use crate::lang::plural_count;
-
-const MINUTE: i32 = 60;
-const HOUR: i32 = 3600;
-const DAY: i32 = 86_400;
+use crate::lang::{call_length, names, ttl};
 
 pub(crate) fn user_name(
     strings: &Strings,
@@ -35,57 +31,6 @@ pub(crate) fn sender_name(strings: &Strings, chats: ChatDirectory<'_>, sender: S
             .chat(chat)
             .map(|chat| chat.title.clone())
             .unwrap_or_default(),
-    }
-}
-
-/// "A, B and C" (`lng_action_add_users_and_one`, `_and_last`).
-pub(crate) fn names(strings: &Strings, names: &[String]) -> String {
-    let Some((first, rest)) = names.split_first() else {
-        return String::new();
-    };
-    rest.iter()
-        .enumerate()
-        .fold(first.clone(), |accumulated, (index, name)| {
-            let key = if index + 1 == rest.len() {
-                key::lng_action_add_users_and_last
-            } else {
-                key::lng_action_add_users_and_one
-            };
-            i18n::fill(
-                strings.text(key),
-                &[("accumulated", &accumulated), ("user", name)],
-            )
-        })
-}
-
-/// An auto-delete period in its largest unit (`Ui::FormatTTL`).
-pub(crate) fn ttl(strings: &Strings, seconds: i32) -> String {
-    let days = seconds / DAY;
-    if seconds < DAY {
-        plural_count(strings, key::lng_hours, seconds / HOUR)
-    } else if days < 7 {
-        plural_count(strings, key::lng_days, days)
-    } else if days < 31 {
-        let weeks = plural_count(strings, key::lng_weeks, days / 7);
-        match days % 7 {
-            0 => weeks,
-            rest => format!("{weeks} {}", plural_count(strings, key::lng_days, rest)),
-        }
-    } else {
-        plural_count(strings, key::lng_months, days / 31)
-    }
-}
-
-/// A video chat's length in its largest whole unit.
-pub(crate) fn call_length(strings: &Strings, seconds: i32) -> String {
-    if seconds >= DAY {
-        plural_count(strings, key::lng_days, seconds / DAY)
-    } else if seconds >= HOUR {
-        plural_count(strings, key::lng_hours, seconds / HOUR)
-    } else if seconds >= MINUTE {
-        plural_count(strings, key::lng_minutes, seconds / MINUTE)
-    } else {
-        plural_count(strings, key::lng_seconds, seconds)
     }
 }
 
@@ -116,6 +61,28 @@ fn pinned(strings: &Strings, from: &str, pinned: Replied<'_>) -> String {
     fill(
         key::lng_action_pinned_media,
         &[("from", from), ("media", media)],
+    )
+}
+
+fn members_added(
+    strings: &Strings,
+    chats: ChatDirectory<'_>,
+    from: &str,
+    users: &[model::UserId],
+) -> String {
+    let added: Vec<String> = users
+        .iter()
+        .map(|user| user_name(strings, chats, *user))
+        .collect();
+    let key = if added.len() == 1 {
+        key::lng_action_add_user
+    } else {
+        key::lng_action_add_users_many
+    };
+    let list = names(strings, &added);
+    i18n::fill(
+        strings.text(key),
+        &[("from", from), ("user", &list), ("users", &list)],
     )
 }
 
@@ -164,19 +131,7 @@ pub(crate) fn text(
         {
             with_from(key::lng_action_user_joined)
         }
-        Service::MembersAdded(users) => {
-            let added: Vec<String> = users
-                .iter()
-                .map(|user| user_name(strings, chats, *user))
-                .collect();
-            let key = if added.len() == 1 {
-                key::lng_action_add_user
-            } else {
-                key::lng_action_add_users_many
-            };
-            let list = names(strings, &added);
-            fill(key, &[("from", &from), ("user", &list), ("users", &list)])
-        }
+        Service::MembersAdded(users) => members_added(strings, chats, &from, users),
         Service::JoinedByLink => with_from(key::lng_action_user_joined_by_link),
         Service::JoinedByRequest => with_from(key::lng_action_user_joined_by_request),
         Service::MemberRemoved(user) if message.sender == Sender::User(*user) => {
@@ -346,16 +301,5 @@ pub(crate) mod tests {
             expired(Expired::VoiceNote).as_deref(),
             Some("Voice message expired")
         );
-    }
-
-    #[test]
-    fn periods_use_their_largest_unit() {
-        let strings = Strings::english();
-        assert_eq!(ttl(&strings, DAY), "1 day");
-        assert_eq!(ttl(&strings, 7 * DAY), "1 week");
-        assert_eq!(ttl(&strings, 10 * DAY), "1 week 3 days");
-        assert_eq!(ttl(&strings, 31 * DAY), "1 month");
-        assert_eq!(call_length(&strings, 90), "1 minute");
-        assert_eq!(call_length(&strings, 2 * HOUR + 5), "2 hours");
     }
 }

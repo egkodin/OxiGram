@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn only_a_scroll_after_a_pause_begins_a_gesture() {
-        let now = Instant::now();
+        let now = *crate::TEST_EPOCH;
         assert!(is_new_gesture(None, now));
         assert!(!is_new_gesture(Some(now), now + Duration::from_millis(16)));
         assert!(is_new_gesture(Some(now), now + GESTURE_GAP));

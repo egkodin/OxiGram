@@ -27,10 +27,11 @@ use style::color::{ColorId, ColorRef};
 use style::icons::Icon;
 use ui::{RadialState, color, font, font_height, paint_arc};
 
+use crate::file_sizes::duration_text;
 use crate::file_sizes::{progress_text, size_text};
 use crate::history::OnClick;
 use crate::lang::{strings, tr};
-use crate::player::{Sound, duration_text};
+use crate::player::Sound;
 use crate::px_of;
 
 /// A full turn in Qt's arc units, and twelve o'clock where the arc starts.

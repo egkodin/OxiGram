@@ -5,27 +5,16 @@ pub(in crate::history) use forum::Forum;
 
 use std::sync::Arc;
 
+use crate::history::Section;
 use gpui::{AnyElement, Context, Entity, FocusHandle, IntoElement as _, Window};
 use i18n::key;
 use model::message::Message;
-use model::thread::Thread;
 
 use crate::Store;
 use crate::history::{HistoryEvent, HistoryView, top_bar};
 use crate::lang::plural_count;
 use crate::lang::{strings, tr};
 use crate::layers::Layers;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Section {
-    Comments(Box<Thread>),
-    Forum {
-        chat: model::ChatId,
-        topic: i32,
-        title: String,
-        target: Option<model::MessageId>,
-    },
-}
 
 /// What a thread shows over its replies.
 #[derive(Debug, Clone)]

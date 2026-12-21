@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn evicts_the_least_recently_drawn_down_to_the_budget() {
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         let mut recent = weights(&[(1, 5 * MB, 0), (2, 5 * MB, 1), (3, 5 * MB, 2)], start);
         // Drawing the first again leaves the second the oldest.
         recent.get_or_insert(1, start + Duration::from_secs(3), || 0);
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn keeps_everything_under_the_budget() {
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         let mut recent = weights(&[(1, 5 * MB, 0), (2, 5 * MB, 1)], start);
         let evicted = recent.evict(start + Duration::from_secs(10), 10 * MB, |weight| *weight);
         assert!(evicted.is_empty());
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn makes_room_when_failed_or_pending_entries_have_no_pixel_weight() {
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         let mut recent = Recent {
             entries: HashMap::new(),
         };
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn keeps_what_was_just_drawn_even_over_the_budget() {
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         let mut recent = weights(&[(1, 5 * MB, 0), (2, 5 * MB, 10), (3, 5 * MB, 10)], start);
         let now = start + Duration::from_secs(10) + KEEP / 2;
         let evicted = recent.evict(now, MB, |weight| *weight);

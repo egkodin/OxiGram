@@ -65,6 +65,7 @@ windows-registry = "0.6.1"
 tray-icon = { version = "0.28.0", default-features = false }
 
 [dev-dependencies]
+wait-timeout = "0.2.1"
 # `Window::render_to_image` for examples/snapshots.rs; dev-only, so release
 # builds keep gpui without test support.
 gpui_platform = { workspace = true, features = ["test-support"] }

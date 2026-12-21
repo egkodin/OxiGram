@@ -366,7 +366,7 @@ mod tests {
     #[ignore = "offline memory measurement"]
     fn offline_userpic_cache_workload() {
         let mut cache = RoundImages::default();
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         let mut peak = 0;
         for id in 0..2000 {
             let side = 160;
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn closing_drops_owned_pixels_and_stale_decodes_cannot_refill_a_new_cache() {
-        let now = Instant::now();
+        let now = *crate::TEST_EPOCH;
         let same = key("same-avatar");
         let (old_image, stale) = (image(), image());
         let mut old = RoundImages::default();
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn evicts_the_least_recently_drawn_and_frees_its_texture() {
         let mut cache = RoundImages::with_capacity(2);
-        let now = Instant::now();
+        let now = *crate::TEST_EPOCH;
         let (a, b, c) = (image(), image(), image());
         for (name, image) in [("a", &a), ("b", &b)] {
             cache.start(key(name), FIRST_RETRY, now);
@@ -488,7 +488,7 @@ mod tests {
         let cold = (path.clone(), 2);
         let hot = key("hot");
         let mut cache = RoundImages::default();
-        let start = Instant::now();
+        let start = *crate::TEST_EPOCH;
         cache.start(cold.clone(), FIRST_RETRY, start);
         cache.finish(cold.clone(), load(&path, 2), start, |_| {});
         let Lookup::Ready(original) = cache.lookup(&cold, start) else {
@@ -522,7 +522,7 @@ mod tests {
     #[test]
     fn keeps_decodes_in_flight_over_capacity() {
         let mut cache = RoundImages::with_capacity(1);
-        let now = Instant::now();
+        let now = *crate::TEST_EPOCH;
         cache.start(key("loading"), FIRST_RETRY, now);
         cache.start(key("a"), FIRST_RETRY, now);
         cache.finish(key("a"), ready(&image()), now, |_| {});
@@ -534,7 +534,7 @@ mod tests {
         let path = scratch_file("backoff", b"not a jpeg");
         let key = (path.clone(), 46);
         let mut cache = RoundImages::with_capacity(4);
-        let now = Instant::now();
+        let now = *crate::TEST_EPOCH;
         cache.start(key.clone(), FIRST_RETRY, now);
         cache.finish(key.clone(), failed(file_stamp(&path)), now, |_| {});
         assert!(matches!(cache.lookup(&key, now), Lookup::Wait));
@@ -551,7 +551,7 @@ mod tests {
         let path = scratch_file("changed", b"partial");
         let key = (path.clone(), 46);
         let mut cache = RoundImages::with_capacity(4);
-        let now = Instant::now();
+        let now = *crate::TEST_EPOCH;
         cache.start(key.clone(), FIRST_RETRY, now);
         cache.finish(key.clone(), failed(file_stamp(&path)), now, |_| {});
         std::fs::write(&path, b"the whole file now").expect("the scratch file is writable");

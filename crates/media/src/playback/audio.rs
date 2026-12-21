@@ -59,6 +59,8 @@ struct Shared {
     /// Interleaved samples in the output's format.
     buffer: Mutex<Buffer>,
     space: Condvar,
+    #[cfg(test)]
+    ticks: (Mutex<u64>, Condvar),
     channels: usize,
     rate: u32,
     /// Where the buffer's first sample is, in microseconds.
@@ -87,6 +89,8 @@ impl Shared {
                 tempo: super::tempo::Tempo::new(rate, usize::from(channels)),
             }),
             space: Condvar::new(),
+            #[cfg(test)]
+            ticks: Default::default(),
             channels: usize::from(channels),
             rate,
             base: AtomicU64::new(0),
@@ -402,6 +406,11 @@ fn keep_time(shared: &Shared) {
     let mut scratch = vec![0.0; usize::try_from(frames).unwrap_or(0) * shared.channels];
     while !shared.is_closed.load(Ordering::Relaxed) {
         shared.pull(&mut scratch);
+        #[cfg(test)]
+        {
+            *shared.ticks.0.lock().expect("silent clock lock") += 1;
+            shared.ticks.1.notify_all();
+        }
         thread::sleep(SILENT_TICK);
     }
 }
@@ -615,7 +624,6 @@ fn push(shared: &Shared, samples: &[f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     const TONE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/tone.m4a");
     const CLIP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/clip.mp4");
@@ -625,22 +633,32 @@ mod tests {
         AudioPlayer::open(Path::new(path), start, 100).expect("the tone opens")
     }
 
-    fn wait_until(what: &str, done: impl Fn() -> bool) {
-        let start = Instant::now();
-        while !done() {
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "{what} never came"
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
+    fn wait_until(player: &AudioPlayer, what: &str, done: impl Fn() -> bool) {
+        let (ticks, wake) = &player.shared.ticks;
+        let guard = ticks.lock().unwrap();
+        let start = *guard;
+        let (_guard, timeout) = wake
+            .wait_timeout_while(guard, Duration::from_secs(10), |tick| {
+                *tick == start || !done()
+            })
+            .unwrap();
+        assert!(!timeout.timed_out(), "{what} never came");
+    }
+
+    fn assert_paused(player: &AudioPlayer) {
+        player.pause();
+        // Drain the in-flight callback and initial seek before comparing positions.
+        wait_until(player, "paused seek", || player.sync_position().is_some());
+        let held = player.position();
+        wait_until(player, "paused callback", || true);
+        assert_eq!(player.position(), held);
     }
 
     #[test]
     fn a_tone_plays_to_its_end_on_the_silent_clock() {
         let player = silent(TONE, Duration::ZERO);
         assert!((player.duration().as_secs_f32() - 1.0).abs() < 0.05);
-        wait_until("the end", || player.is_finished());
+        wait_until(&player, "the end", || player.is_finished());
         assert!(player.reached_end());
         assert!(player.position() >= Duration::from_millis(900));
     }
@@ -648,15 +666,12 @@ mod tests {
     #[test]
     fn a_paused_player_holds_its_place_and_a_seek_moves_it() {
         let player = silent(TONE, Duration::from_millis(500));
-        player.pause();
-        thread::sleep(Duration::from_millis(100));
+        assert_paused(&player);
         let held = player.position();
-        thread::sleep(Duration::from_millis(100));
-        assert_eq!(player.position(), held);
         assert!(held >= Duration::from_millis(400), "{held:?}");
         player.seek(Duration::from_millis(100));
         player.resume();
-        wait_until("the seek", || {
+        wait_until(&player, "the seek", || {
             player.position() < Duration::from_millis(400)
         });
     }
@@ -769,21 +784,19 @@ mod tests {
             .expect("stream the local Opus fixture");
         let duration = player.duration();
         assert!(duration > Duration::from_secs(60));
-        wait_until("first audio", || player.position() > Duration::ZERO);
-        player.pause();
-        thread::sleep(Duration::from_millis(60));
-        let paused_at = player.position();
-        thread::sleep(Duration::from_millis(240));
-        assert_eq!(player.position(), paused_at);
+        wait_until(&player, "first audio", || {
+            player.position() > Duration::ZERO
+        });
+        assert_paused(&player);
         let capacity = player.shared.buffer().samples.capacity() * std::mem::size_of::<f32>();
         assert!(capacity < 1_000_000, "{capacity} bytes");
         player.set_speed(2.0);
         player.seek(duration - Duration::from_secs(1));
         player.resume();
-        wait_until("seek near end", || {
+        wait_until(&player, "seek near end", || {
             player.position() >= duration - Duration::from_secs(2)
         });
-        wait_until("decoder EOF", || player.is_finished());
+        wait_until(&player, "decoder EOF", || player.is_finished());
         assert!(player.reached_end());
         eprintln!("long Opus: decoded PCM queue capacity {capacity} bytes");
     }

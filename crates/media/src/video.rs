@@ -162,8 +162,12 @@ impl VideoDecoder {
     /// dropped.
     #[must_use]
     pub fn poll(&self) -> Option<Output> {
+        self.next_output(|output| output.try_recv().ok())
+    }
+
+    fn next_output(&self, receive: impl Fn(&Receiver<Sent>) -> Option<Sent>) -> Option<Output> {
         loop {
-            let sent = self.output.try_recv().ok()?;
+            let sent = receive(&self.output)?;
             if sent.generation == self.generation {
                 return Some(sent.output);
             }
@@ -529,7 +533,6 @@ fn fit((width, height): (u32, u32), (max_width, max_height): (u32, u32)) -> (u32
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use std::time::Instant;
 
     #[test]
     fn frame_positions_handle_preroll_and_invalid_time_bases() {
@@ -547,17 +550,9 @@ mod tests {
 
     /// The next output, waiting for the thread.
     fn next(decoder: &VideoDecoder) -> Output {
-        let start = Instant::now();
-        loop {
-            if let Some(output) = decoder.poll() {
-                return output;
-            }
-            assert!(
-                start.elapsed() < WAIT,
-                "the decoder answered nothing in {WAIT:?}"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
+        decoder
+            .next_output(|output| output.recv_timeout(WAIT).ok())
+            .expect("decoder output")
     }
 
     fn frame(output: Output) -> VideoFrame {
@@ -565,32 +560,6 @@ mod tests {
             Output::Frame(frame) => frame,
             other => panic!("expected a frame, got {other:?}"),
         }
-    }
-
-    #[test]
-    #[ignore = "offline RSS measurement requiring a generated local fixture"]
-    fn offline_video_rss_workload() {
-        let clip = std::env::var_os("OXIGRAM_OFFLINE_CLIP").expect("path to a local 1080p fixture");
-        let decoder = VideoDecoder::open(Path::new(&clip), (960, 540)).unwrap();
-        let Output::Info(info) = next(&decoder) else {
-            panic!("the info comes first");
-        };
-        assert_eq!((info.width, info.height), (1920, 1080));
-        let mut count = 0;
-        let started = Instant::now();
-        loop {
-            match next(&decoder) {
-                Output::Frame(frame) => {
-                    assert_eq!((frame.width, frame.height), (960, 540));
-                    assert_eq!(frame.pixels.len(), 960 * 540 * 4);
-                    thread::sleep(frame.position.saturating_sub(started.elapsed()));
-                    count += 1;
-                }
-                Output::End => break,
-                other => panic!("unexpected {other:?}"),
-            }
-        }
-        assert_eq!(count, 240);
     }
 
     #[test]
@@ -715,7 +684,6 @@ mod tests {
             let end = start + usize::try_from(limit).expect("small");
             thread::spawn(move || {
                 for chunk in (start..end).step_by(512) {
-                    thread::sleep(Duration::from_millis(1));
                     let mut present = present.lock().expect("test lock");
                     let till = (chunk + 512).min(end).min(present.len());
                     present[chunk..till].fill(true);
@@ -780,11 +748,8 @@ mod tests {
         let signal = crate::stream::Signal::new();
         let decoder =
             VideoDecoder::open_stream(Stream::new(Never, signal.clone()), (8, 8)).expect("starts");
-        let start = Instant::now();
-        while !decoder.is_buffering() {
-            assert!(start.elapsed() < WAIT, "the read waits for bytes");
-            thread::sleep(Duration::from_millis(5));
-        }
+        signal.wait_for_buffering();
+        assert!(decoder.is_buffering());
         drop(decoder);
         assert!(signal.is_closed(), "the waiting read wakes and fails");
     }

@@ -1,6 +1,12 @@
 //! One history item (`HistoryView::Message`): the date badge over a new
 //! day, then the message in its bubble.
 
+pub(in crate::history) mod album;
+pub(in crate::history) mod large_emoji;
+mod media;
+pub(in crate::history) mod photo;
+pub(in crate::history) mod special;
+
 use gpui::{
     AnyElement, App, BoxShadow, Corners, Div, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement as _, Styled, div, point,
@@ -25,7 +31,7 @@ use style::chat_style::{
 };
 use style::color::{ColorId, ColorRef};
 use style::dialogs::{HISTORY_SENDING_ICON, HISTORY_SENDING_INVERTED_ICON};
-use ui::{Userpic, UserpicSource, color, font, font_height, icon, icon_size, peer_palette_index};
+use ui::{Userpic, UserpicSource, color, font, font_height, icon, icon_size};
 
 use crate::history::OnLink;
 use crate::history::body::{self, Body};
@@ -102,17 +108,7 @@ pub(in crate::history) struct Item<'a> {
 use crate::history::OnClick;
 use crate::history::pills::{DateBadge, date_pill, service_pill};
 
-const NAME_COLORS: [ColorId; 8] = [
-    ColorId::HistoryPeer1NameFg,
-    ColorId::HistoryPeer2NameFg,
-    ColorId::HistoryPeer3NameFg,
-    ColorId::HistoryPeer4NameFg,
-    ColorId::HistoryPeer5NameFg,
-    ColorId::HistoryPeer6NameFg,
-    ColorId::HistoryPeer7NameFg,
-    ColorId::HistoryPeer8NameFg,
-];
-
+pub(in crate::history) use super::name_color;
 /// The space between the name and "via @bot": one space of the name font.
 const NAME_VIA_GAP: f32 = 4.0;
 
@@ -605,11 +601,6 @@ fn info_text(item: &Item<'_>, cx: &App) -> String {
     } else {
         format!("{signature}{} {}", tr(cx, key::lng_edited), item.time)
     }
-}
-
-/// A sender's name color (`FromNameFg`).
-pub(in crate::history) fn name_color(color_index: i32) -> ColorId {
-    NAME_COLORS[peer_palette_index(color_index)]
 }
 
 /// The caption of a message with media.

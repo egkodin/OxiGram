@@ -2,7 +2,7 @@
 //! Telegram's servers over them.
 
 use gpui::{App, Global, SharedString};
-use i18n::{Key, Strings, Value};
+use i18n::{Key, Strings, Value, key};
 use model::Session;
 use model::language::{PackString, PackValue};
 
@@ -169,9 +169,74 @@ pub(crate) fn strings(cx: &App) -> &Strings {
     &cx.global::<Lang>().strings
 }
 
+const MINUTE: i32 = 60;
+const HOUR: i32 = 3600;
+const DAY: i32 = 86_400;
+
+/// "A, B and C" (`lng_action_add_users_and_one`, `_and_last`).
+pub(crate) fn names(strings: &Strings, names: &[String]) -> String {
+    let Some((first, rest)) = names.split_first() else {
+        return String::new();
+    };
+    rest.iter()
+        .enumerate()
+        .fold(first.clone(), |accumulated, (index, name)| {
+            let key = if index + 1 == rest.len() {
+                key::lng_action_add_users_and_last
+            } else {
+                key::lng_action_add_users_and_one
+            };
+            i18n::fill(
+                strings.text(key),
+                &[("accumulated", &accumulated), ("user", name)],
+            )
+        })
+}
+
+/// An auto-delete period in its largest unit (`Ui::FormatTTL`).
+pub(crate) fn ttl(strings: &Strings, seconds: i32) -> String {
+    let days = seconds / DAY;
+    if seconds < DAY {
+        plural_count(strings, key::lng_hours, seconds / HOUR)
+    } else if days < 7 {
+        plural_count(strings, key::lng_days, days)
+    } else if days < 31 {
+        let weeks = plural_count(strings, key::lng_weeks, days / 7);
+        match days % 7 {
+            0 => weeks,
+            rest => format!("{weeks} {}", plural_count(strings, key::lng_days, rest)),
+        }
+    } else {
+        plural_count(strings, key::lng_months, days / 31)
+    }
+}
+
+/// A video chat's length in its largest whole unit.
+pub(crate) fn call_length(strings: &Strings, seconds: i32) -> String {
+    if seconds >= DAY {
+        plural_count(strings, key::lng_days, seconds / DAY)
+    } else if seconds >= HOUR {
+        plural_count(strings, key::lng_hours, seconds / HOUR)
+    } else if seconds >= MINUTE {
+        plural_count(strings, key::lng_minutes, seconds / MINUTE)
+    } else {
+        plural_count(strings, key::lng_seconds, seconds)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn periods_use_their_largest_unit() {
+        let strings = Strings::english();
+        assert_eq!(ttl(&strings, DAY), "1 day");
+        assert_eq!(ttl(&strings, 7 * DAY), "1 week");
+        assert_eq!(ttl(&strings, 10 * DAY), "1 week 3 days");
+        assert_eq!(ttl(&strings, 31 * DAY), "1 month");
+        assert_eq!(call_length(&strings, 90), "1 minute");
+        assert_eq!(call_length(&strings, 2 * HOUR + 5), "2 hours");
+    }
 
     #[test]
     fn groups_digits_by_thousands() {

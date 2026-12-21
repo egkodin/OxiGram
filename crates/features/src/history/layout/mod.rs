@@ -2,7 +2,11 @@
 //! run (`Element::computeIsAttachToPrevious`) and the date badges between
 //! days.
 
+pub(super) mod grouped_layout;
+pub(super) mod headers;
 pub(in crate::history) mod pills;
+pub(super) mod reaction_icon;
+pub(super) mod top_bar;
 
 use jiff::tz::TimeZone;
 use model::message::{Content, Message};

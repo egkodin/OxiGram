@@ -19,14 +19,14 @@ use style::chat::{
     HISTORY_PAGE_PREVIEW, MSG_DATE_FONT, MSG_PADDING, WEB_PAGE_DESCRIPTION_FONT,
     WEB_PAGE_TITLE_FONT,
 };
-use style::color::ColorId;
+use style::color::{ColorId, ColorRef};
 use style::typography::Font;
 use ui::{Userpic, UserpicSource, color, font, font_height};
 
 use crate::dialogs::photo_userpic;
 use crate::history::OnClick;
-use crate::history::bubble::{name_color, palette};
 use crate::history::headers::quote_frame;
+use crate::history::rows::name_color;
 use crate::history::{HistoryEvent, HistoryView, Link};
 use crate::lang::{format_phone, tr, tr_with};
 use crate::px_of;
@@ -189,7 +189,7 @@ pub(in crate::history) fn element(
         let tint = name_color(card.color_index);
         (tint, tint, ColorId::HistoryTextInFg)
     };
-    let name_fg = color(cx, palette(name_fg));
+    let name_fg = color(cx, ColorRef::Palette(name_fg));
     let padding = HISTORY_PAGE_PREVIEW.padding;
     let photo = px_of(CONTACTS_PHOTO_SIZE);
     let line_height = font_height(SEMIBOLD_FONT).max(font_height(style::basic::NORMAL_FONT));
@@ -216,7 +216,7 @@ pub(in crate::history) fn element(
                     .absolute()
                     .inset_0()
                     .rounded_full()
-                    .bg(color(cx, palette(ColorId::MsgSelectOverlay))),
+                    .bg(color(cx, ColorRef::Palette(ColorId::MsgSelectOverlay))),
             )
         });
     let texts = div()
@@ -228,11 +228,11 @@ pub(in crate::history) fn element(
             line(
                 card.phone,
                 WEB_PAGE_DESCRIPTION_FONT,
-                color(cx, palette(text_fg)),
+                color(cx, ColorRef::Palette(text_fg)),
             )
             .mt(gpui::px(3.0)),
         );
-    let frame = quote_frame(("contact", id), color(cx, palette(tint)), padding)
+    let frame = quote_frame(("contact", id), color(cx, ColorRef::Palette(tint)), padding)
         .pb_0()
         .mt(px_of(MSG_PADDING.left) - px_of(MSG_PADDING.top))
         .when_some(main, |this, on_click| {

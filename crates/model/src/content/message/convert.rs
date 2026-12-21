@@ -130,6 +130,121 @@ pub(crate) fn still(thumbnail: Option<Box<td_api::types::Thumbnail>>) -> Option<
         .then(|| File::from(*thumbnail.file))
 }
 
+impl Content {
+    fn from_contact(contact: td_api::types::Contact) -> Self {
+        Self::Contact(Box::new(SharedContact {
+            first_name: contact.first_name,
+            last_name: contact.last_name,
+            phone: Secret::new(contact.phone_number),
+            user: Some(UserId(contact.user_id)).filter(|user| user.0 != 0),
+            has_vcard: !contact.vcard.is_empty(),
+        }))
+    }
+
+    fn from_photo(photo: td_api::types::MessagePhoto) -> Self {
+        let largest = photo.photo.sizes.into_iter().last();
+        let dimensions = largest
+            .as_ref()
+            .and_then(|size| Dimensions::new(size.width, size.height));
+        let file = largest.map(|size| *size.photo);
+        Self::Photo(Media {
+            has_spoiler: photo.has_spoiler,
+            ..media(*photo.caption, photo.photo.minithumbnail, file, dimensions)
+        })
+    }
+
+    fn from_video(video: td_api::types::MessageVideo) -> Self {
+        // A cover the sender picked stands in for TDLib's still
+        // (`LookupVideoCover`).
+        let (preview, thumbnail) = match video.cover {
+            Some(cover) => (
+                cover
+                    .sizes
+                    .into_iter()
+                    .last()
+                    .map(|size| File::from(*size.photo)),
+                cover.minithumbnail,
+            ),
+            None => (still(video.video.thumbnail), video.video.minithumbnail),
+        };
+        Self::Video(Media {
+            preview,
+            has_spoiler: video.has_spoiler,
+            duration: video.video.duration,
+            start_timestamp: video.start_timestamp,
+            ..media(
+                *video.caption,
+                thumbnail,
+                Some(*video.video.video),
+                Dimensions::new(video.video.width, video.video.height),
+            )
+        })
+    }
+
+    fn from_voice_note(voice: td_api::types::MessageVoiceNote) -> Self {
+        Self::Voice {
+            caption: FormattedText::from(*voice.caption),
+            note: Box::new(VoiceNote {
+                duration: voice.voice_note.duration,
+                waveform: waveform(&voice.voice_note.waveform),
+                file: File::from(*voice.voice_note.voice),
+                is_listened: voice.is_listened,
+                transcript: voice
+                    .voice_note
+                    .speech_recognition_result
+                    .map(|result| Transcript::from(*result)),
+            }),
+        }
+    }
+
+    fn from_video_note(note: td_api::types::MessageVideoNote) -> Self {
+        let video = note.video_note;
+        Self::VideoNote {
+            media: Box::new(Media {
+                thumbnail: video
+                    .minithumbnail
+                    .and_then(|thumbnail| Minithumbnail::from_td(*thumbnail)),
+                dimensions: Dimensions::new(video.length, video.length),
+                preview: still(video.thumbnail),
+                duration: video.duration,
+                file: Some(File::from(*video.video)),
+                ..Media::default()
+            }),
+            is_viewed: note.is_viewed,
+            transcript: video
+                .speech_recognition_result
+                .map(|result| Transcript::from(*result)),
+        }
+    }
+
+    fn from_audio(audio: td_api::types::MessageAudio) -> Self {
+        Self::Audio {
+            music: Box::new(Music {
+                title: audio.audio.title,
+                performer: audio.audio.performer,
+                duration: audio.audio.duration,
+                file: File::from(*audio.audio.audio),
+            }),
+            name: audio.audio.file_name,
+            caption: FormattedText::from(*audio.caption),
+        }
+    }
+
+    fn from_animation(animation: td_api::types::MessageAnimation) -> Self {
+        Self::Animation(Media {
+            preview: still(animation.animation.thumbnail),
+            has_spoiler: animation.has_spoiler,
+            duration: animation.animation.duration,
+            ..media(
+                *animation.caption,
+                animation.animation.minithumbnail,
+                Some(*animation.animation.animation),
+                Dimensions::new(animation.animation.width, animation.animation.height),
+            )
+        })
+    }
+}
+
 impl From<MessageContent> for Content {
     fn from(content: MessageContent) -> Self {
         match content {
@@ -139,55 +254,9 @@ impl From<MessageContent> for Content {
                     .link_preview
                     .map(|preview| Box::new(LinkPreview::from(*preview))),
             },
-            MessageContent::MessagePhoto(photo) => {
-                let largest = photo.photo.sizes.into_iter().last();
-                let dimensions = largest
-                    .as_ref()
-                    .and_then(|size| Dimensions::new(size.width, size.height));
-                let file = largest.map(|size| *size.photo);
-                Self::Photo(Media {
-                    has_spoiler: photo.has_spoiler,
-                    ..media(*photo.caption, photo.photo.minithumbnail, file, dimensions)
-                })
-            }
-            MessageContent::MessageVideo(video) => {
-                // A cover the sender picked stands in for TDLib's still
-                // (`LookupVideoCover`).
-                let (preview, thumbnail) = match video.cover {
-                    Some(cover) => (
-                        cover
-                            .sizes
-                            .into_iter()
-                            .last()
-                            .map(|size| File::from(*size.photo)),
-                        cover.minithumbnail,
-                    ),
-                    None => (still(video.video.thumbnail), video.video.minithumbnail),
-                };
-                Self::Video(Media {
-                    preview,
-                    has_spoiler: video.has_spoiler,
-                    duration: video.video.duration,
-                    start_timestamp: video.start_timestamp,
-                    ..media(
-                        *video.caption,
-                        thumbnail,
-                        Some(*video.video.video),
-                        Dimensions::new(video.video.width, video.video.height),
-                    )
-                })
-            }
-            MessageContent::MessageAnimation(animation) => Self::Animation(Media {
-                preview: still(animation.animation.thumbnail),
-                has_spoiler: animation.has_spoiler,
-                duration: animation.animation.duration,
-                ..media(
-                    *animation.caption,
-                    animation.animation.minithumbnail,
-                    Some(*animation.animation.animation),
-                    Dimensions::new(animation.animation.width, animation.animation.height),
-                )
-            }),
+            MessageContent::MessagePhoto(photo) => Self::from_photo(photo),
+            MessageContent::MessageVideo(video) => Self::from_video(video),
+            MessageContent::MessageAnimation(animation) => Self::from_animation(animation),
             MessageContent::MessageDocument(document) => Self::Document {
                 media: media(
                     *document.caption,
@@ -197,48 +266,9 @@ impl From<MessageContent> for Content {
                 ),
                 name: document.document.file_name,
             },
-            MessageContent::MessageAudio(audio) => Self::Audio {
-                music: Box::new(Music {
-                    title: audio.audio.title,
-                    performer: audio.audio.performer,
-                    duration: audio.audio.duration,
-                    file: File::from(*audio.audio.audio),
-                }),
-                name: audio.audio.file_name,
-                caption: FormattedText::from(*audio.caption),
-            },
-            MessageContent::MessageVoiceNote(voice) => Self::Voice {
-                caption: FormattedText::from(*voice.caption),
-                note: Box::new(VoiceNote {
-                    duration: voice.voice_note.duration,
-                    waveform: waveform(&voice.voice_note.waveform),
-                    file: File::from(*voice.voice_note.voice),
-                    is_listened: voice.is_listened,
-                    transcript: voice
-                        .voice_note
-                        .speech_recognition_result
-                        .map(|result| Transcript::from(*result)),
-                }),
-            },
-            MessageContent::MessageVideoNote(note) => {
-                let video = note.video_note;
-                Self::VideoNote {
-                    media: Box::new(Media {
-                        thumbnail: video
-                            .minithumbnail
-                            .and_then(|thumbnail| Minithumbnail::from_td(*thumbnail)),
-                        dimensions: Dimensions::new(video.length, video.length),
-                        preview: still(video.thumbnail),
-                        duration: video.duration,
-                        file: Some(File::from(*video.video)),
-                        ..Media::default()
-                    }),
-                    is_viewed: note.is_viewed,
-                    transcript: video
-                        .speech_recognition_result
-                        .map(|result| Transcript::from(*result)),
-                }
-            }
+            MessageContent::MessageAudio(audio) => Self::from_audio(audio),
+            MessageContent::MessageVoiceNote(voice) => Self::from_voice_note(voice),
+            MessageContent::MessageVideoNote(note) => Self::from_video_note(note),
             MessageContent::MessageSticker(sticker) => {
                 let sticker = *sticker.sticker;
                 Self::Sticker {
@@ -260,16 +290,7 @@ impl From<MessageContent> for Content {
                 },
                 emoji: dice.emoji,
             },
-            MessageContent::MessageContact(contact) => {
-                let contact = contact.contact;
-                Self::Contact(Box::new(SharedContact {
-                    first_name: contact.first_name,
-                    last_name: contact.last_name,
-                    phone: Secret::new(contact.phone_number),
-                    user: Some(UserId(contact.user_id)).filter(|user| user.0 != 0),
-                    has_vcard: !contact.vcard.is_empty(),
-                }))
-            }
+            MessageContent::MessageContact(contact) => Self::from_contact(*contact.contact),
             MessageContent::MessageLiveLocation(live) => {
                 Self::LiveLocation(Point::from(&*live.location.location))
             }

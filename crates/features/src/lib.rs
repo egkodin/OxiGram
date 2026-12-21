@@ -4,7 +4,7 @@
 mod account;
 pub use account::{accounts, store};
 mod chat_list;
-pub mod managed_proxy;
+pub use intro::managed_proxy;
 pub mod settings;
 pub mod update_ui;
 pub(crate) use chat_list::{contacts_box, dialogs, recipients_box};
@@ -17,15 +17,15 @@ mod media_support;
 pub(crate) use media_support::{playback_preferences, power_saving, streaming};
 mod screens;
 pub(crate) use screens::{call_history, downloads, info, links};
+pub mod lang;
 mod presentation;
-pub use presentation::lang;
 pub(crate) use presentation::{
     currency, file_sizes, hashtags, lottie, message_presentation, ranked, status, swipe,
 };
 mod window;
+use presentation::columns;
 pub use window::title_bar;
 pub(crate) use window::{create_chat, main_menu, main_view, presence, root};
-mod columns;
 mod history;
 mod intro;
 mod settings_screen;
@@ -110,3 +110,8 @@ pub(crate) fn focus<V: gpui::Focusable>(
     let handle = view.read(cx).focus_handle(cx);
     handle.focus(window, cx);
 }
+
+/// Fixed origin for relative times. Tests advance by explicit offsets only.
+#[cfg(test)]
+static TEST_EPOCH: std::sync::LazyLock<std::time::Instant> =
+    std::sync::LazyLock::new(|| gpui::PlatformDispatcher::now(&gpui::TestDispatcher::new(0)));
