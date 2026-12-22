@@ -114,9 +114,7 @@ fn a_missing_range_is_asked_for_and_waited_on() {
         done.send(()).expect("the test waits");
         (read.map_err(|error| error.to_string()), buf)
     });
-    while fake.requests().is_empty() {
-        thread::yield_now();
-    }
+    signal.wait_for_buffering();
     assert_eq!(fake.requests()[0].0, 0, "from the start");
     assert!(finished.try_recv().is_err(), "the read waits");
     assert!(signal.is_waiting(), "the player can show buffering");
@@ -175,9 +173,7 @@ fn closing_wakes_a_waiting_read() {
     let mut reader = open(&fake);
     let signal = reader.signal().clone();
     let handle = thread::spawn(move || reader.read(&mut [0; 8]).map_err(|error| error.to_string()));
-    while !signal.is_waiting() {
-        thread::yield_now();
-    }
+    signal.wait_for_buffering();
     signal.close();
     let read = handle.join().expect("the reader thread ends");
     assert_eq!(read, Err("the player closed the stream".to_owned()));
@@ -199,13 +195,7 @@ fn a_download_that_stops_short_fails_instead_of_hanging() {
     let fake = Fake::new(1 << 16);
     fake.set_loading(false);
     let mut reader = open(&fake);
-    let signal = reader.signal().clone();
-    let handle = thread::spawn(move || reader.read(&mut [0; 8]).map_err(|error| error.to_string()));
-    for _ in 0..MAX_STALLS {
-        signal.wake();
-        thread::sleep(Duration::from_millis(20));
-    }
-    let read = handle.join().expect("the reader thread ends");
+    let read = reader.read(&mut [0; 8]).map_err(|error| error.to_string());
     assert_eq!(read, Err("the download stopped short".to_owned()));
     assert_eq!(
         fake.requests().len(),

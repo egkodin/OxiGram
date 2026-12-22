@@ -95,7 +95,7 @@ impl Store {
             return;
         }
         if watching && let Some(history) = self.state.history(key) {
-            for message in history.messages() {
+            for message in history.loaded_messages() {
                 archive.observe(message, || sender_name(&self.state, message.sender));
             }
         }

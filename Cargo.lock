@@ -4546,6 +4546,7 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "ui",
+ "wait-timeout",
  "windows 0.62.2",
  "windows-registry",
 ]

@@ -295,11 +295,9 @@ impl HistoryView {
                                     cx.notify();
                                 }
                             }))
-                            .children(
-                                needs_placeholder.then(|| {
-                                    div().child(crate::player::duration_text(gif.duration))
-                                }),
-                            )
+                            .children(needs_placeholder.then(|| {
+                                div().child(crate::file_sizes::duration_text(gif.duration))
+                            }))
                             .when(!disabled, |cell| {
                                 cell.cursor_pointer().on_click(cx.listener(
                                     move |this, _, _, cx| {

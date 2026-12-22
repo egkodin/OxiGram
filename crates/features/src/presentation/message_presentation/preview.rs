@@ -137,19 +137,22 @@ pub(crate) fn unsupported_text(strings: &Strings) -> FormattedText {
     FormattedText { text, entities }
 }
 
+fn media<'a>(kind: &str, media: &'a Media) -> (Preview, Option<&'a Minithumbnail>) {
+    match &media.thumbnail {
+        // With an image the caption stands alone (`hasMiniImages`).
+        Some(thumbnail) if !media.caption.text.is_empty() => {
+            (Preview::of_text(&media.caption), Some(thumbnail))
+        }
+        thumbnail => (with_caption(kind, &media.caption), thumbnail.as_ref()),
+    }
+}
+
 /// The preview of a message's content, and the image shown before it.
 pub(crate) fn content<'a>(
     strings: &Strings,
     content: &'a Content,
 ) -> (Preview, Option<&'a Minithumbnail>) {
     let typed = |key: Key, caption: &FormattedText| with_caption(strings.text(key), caption);
-    let media = |kind: &str, media: &'a Media| match &media.thumbnail {
-        // With an image the caption stands alone (`hasMiniImages`).
-        Some(thumbnail) if !media.caption.text.is_empty() => {
-            (Preview::of_text(&media.caption), Some(thumbnail))
-        }
-        thumbnail => (with_caption(kind, &media.caption), thumbnail.as_ref()),
-    };
     let empty = FormattedText::default();
     let preview = match content {
         Content::Text { text, .. } => Preview::of_text(text),

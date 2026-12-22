@@ -25,7 +25,7 @@ use style::dialogs::{
 use ui::{color, font, font_height};
 
 use crate::history::HistoryView;
-use crate::history::reactions::{emoji, picture};
+use crate::history::reaction_icon::{emoji, picture};
 use crate::lang::tr;
 use crate::px_of;
 

@@ -139,9 +139,22 @@ impl Signal {
             .count
     }
 
+    #[cfg(test)]
+    pub(crate) fn wait_for_buffering(&self) {
+        let state = self.0.state.lock().expect("stream signal lock poisoned");
+        let (_guard, timeout) = self
+            .0
+            .changed
+            .wait_timeout_while(state, Duration::from_secs(10), |_| !self.is_waiting())
+            .expect("stream signal lock poisoned");
+        assert!(!timeout.timed_out(), "reader did not start buffering");
+    }
+
     /// Sleeps until a wake after `seen`, a close, or `POLL`.
     fn wait(&self, seen: u64) {
         let state = self.0.state.lock().expect("stream signal lock poisoned");
+        #[cfg(test)]
+        self.0.changed.notify_all();
         let _ = self
             .0
             .changed

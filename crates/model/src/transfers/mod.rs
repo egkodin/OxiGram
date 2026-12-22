@@ -1,5 +1,5 @@
-//! File identity and download or storage bookkeeping.
+//! File identity, map thumbnails and storage bookkeeping.
 
-pub mod downloads;
 pub mod file;
+pub mod location;
 pub mod storage;

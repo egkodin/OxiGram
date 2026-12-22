@@ -1,5 +1,30 @@
 # Progress
 
+## Architecture and test clocks (2026-12-21)
+
+The deslop-please 0.3.0 audit went from 47 findings on macOS and 46 on Linux and Windows to zero on all three targets and the default configuration. No thresholds, exclusions or allowlists changed.
+
+```text
+Before
+account <-> playback
+content <-> transfers
+reactions <-> reacting / reactions_box
+attach <-> send_files_box
+file_row -> voice_note -> documents -> file_row
+
+After
+account -> presentation <- playback -> account
+downloads -> content -> transfers
+reactions / reacting / reactions_box -> layout::reaction_icon
+send_files_box -> attach
+voice_note -> documents -> file_row -> transcription
+```
+
+- Conversation state, updates, search and history now share an owner. The public model import paths stay the same. The send path prepares one request at a time. Regression tests cover caption placement and clearing the draft on the first text part.
+- Cache and animation tests use the GPUI test clock. Media and helper tests wait for callbacks, buffering, decoder output or process exit. Three app tests share a lock because TDLib permits one receiver per process. Running them together previously produced `AlreadyRunning`. The two timing workloads are now [standalone examples](docs/perf.md).
+- On macOS arm64, 567 workspace tests passed with ignored cases enabled, plus three loopback tests run separately. Both examples ran. The old local FFmpeg cache failed the GIF and VP9 alpha tests. A fresh temporary build from the pinned recipe passed both. Formatting, strict all-target Clippy and cargo deny passed. Cargo audit reported seven unmaintained dependencies. Cargo also warned about future compatibility of block 0.1.6 and the linker skipped an incompatible QTKit stub.
+- Linux and Windows received static checks only. No live account, physical camera or application performance comparison was used.
+
 ## Profile-local keys (2026-12-21)
 
 - Removed the system credential dependency on all platforms and the macOS API credential fallback in both launch scripts. The client now keeps a private database-key file per profile. A full profile copy includes the key. Older encrypted profiles require [manual key transfer](docs/build.md#upgrading-an-encrypted-profile).

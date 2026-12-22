@@ -1,13 +1,13 @@
 //! Reactions under a message's text (`Reactions::InlineList` in a bubble):
 //! each emoji with its count, or with who chose it when that is few.
 
-use std::path::PathBuf;
+use crate::history::reaction_icon::{emoji, picture};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, img,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use model::chat::ChatKind;
 use model::message::{Message, Sender};
@@ -26,7 +26,6 @@ use crate::history::reaction_motion::{Motion, chip_face};
 use crate::history::userpics_row::userpics_row;
 use crate::history::{HistoryView, layout, sender_face};
 use crate::px_of;
-use crate::store::{EmojiKey, Store};
 
 /// Unchosen reactions fill their pill this faintly.
 const IN_NON_CHOSEN_OPACITY: f32 = 0.12;
@@ -34,8 +33,6 @@ const OUT_NON_CHOSEN_OPACITY: f32 = 0.18;
 /// Userpics replace the counts up to this many reactions in all
 /// (`kMaxRecentUserpics`).
 const MAX_RECENT_USERPICS: i32 = 3;
-/// The emoji glyph's size inside its square.
-const EMOJI_FONT_SIZE: f32 = 15.0;
 
 /// Toggles the user's reaction from its chip.
 type OnToggle = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -60,29 +57,24 @@ enum Label {
     Userpics(Vec<UserpicSource>),
 }
 
-impl HistoryView {
-    pub(in crate::history) fn reaction_buttons(
-        &mut self,
-        message: &Message,
-        cx: &mut Context<Self>,
-    ) -> Vec<Button> {
-        let Some(reactions) = message.reactions.as_ref().filter(|r| !r.list.is_empty()) else {
-            return Vec::new();
-        };
-        let state = self.store.read(cx).state();
-        let private_user = state
-            .chats()
-            .chat(self.chat)
-            .and_then(|chat| match chat.kind {
-                ChatKind::Private { user } | ChatKind::Secret { user } => Some(user),
-                ChatKind::Group { .. } | ChatKind::Supergroup { .. } => None,
-            });
+impl Button {
+    fn for_message(
+        state: &model::State,
+        chat: model::ChatId,
+        message_id: model::MessageId,
+        reactions: &Reactions,
+        toggle: impl Fn(&Reaction) -> OnToggle,
+        menu: impl Fn(&ReactionKind) -> OnToggle,
+    ) -> (Vec<Self>, Vec<model::FileId>) {
+        let private_user = state.chats().chat(chat).and_then(|chat| match chat.kind {
+            ChatKind::Private { user } | ChatKind::Secret { user } => Some(user),
+            ChatKind::Group { .. } | ChatKind::Supergroup { .. } => None,
+        });
         let me = state.me;
         let can_list = private_user.is_none() && reactions.can_get_added && !reactions.are_tags;
         let has_userpics = private_user.is_some() || shows_userpics(reactions);
         let mut files = Vec::new();
-        let weak = cx.weak_entity();
-        let message_id = message.id;
+
         let buttons: Vec<Button> = sorted(reactions)
             .into_iter()
             .enumerate()
@@ -105,10 +97,8 @@ impl HistoryView {
                 } else {
                     Label::Count(layout::short_count(reaction.count))
                 };
-                let on_menu = (can_list && reaction.kind != ReactionKind::Paid)
-                    .then(|| self.list_reactors(message, &reaction.kind));
-                let (weak, kind, is_chosen) =
-                    (weak.clone(), reaction.kind.clone(), reaction.is_chosen);
+                let on_menu =
+                    (can_list && reaction.kind != ReactionKind::Paid).then(|| menu(&reaction.kind));
                 Button {
                     id: ElementId::Name(format!("reaction-{}-{index}", message_id.0).into()),
                     kind: reaction.kind.clone(),
@@ -116,26 +106,46 @@ impl HistoryView {
                     is_chosen: reaction.is_chosen,
                     picture: None,
                     motion: Motion::default(),
-                    on_toggle: Rc::new(move |_, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.toggle_reaction(message_id, &kind, is_chosen, cx);
-                        });
-                    }),
+                    on_toggle: toggle(reaction),
                     on_menu,
                 }
             })
             .collect();
+        (buttons, files)
+    }
+}
+
+impl HistoryView {
+    pub(in crate::history) fn reaction_buttons(
+        &mut self,
+        message: &Message,
+        cx: &mut Context<Self>,
+    ) -> Vec<Button> {
+        let Some(reactions) = message.reactions.as_ref().filter(|r| !r.list.is_empty()) else {
+            return Vec::new();
+        };
+        let (mut buttons, files) = Button::for_message(
+            self.store.read(cx).state(),
+            self.chat,
+            message.id,
+            reactions,
+            |reaction| {
+                let weak = cx.weak_entity();
+                let (id, kind, chosen) = (message.id, reaction.kind.clone(), reaction.is_chosen);
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| this.toggle_reaction(id, &kind, chosen, cx));
+                })
+            },
+            |kind| self.list_reactors(message, kind),
+        );
         for file in files {
             self.request_file(file, cx);
         }
+        for button in &mut buttons {
+            button.picture = picture(&self.store, &button.kind, cx);
+            button.motion = self.chip_motion(message.id, &button.kind, cx);
+        }
         buttons
-            .into_iter()
-            .map(|button| Button {
-                picture: picture(&self.store, &button.kind, cx),
-                motion: self.chip_motion(message_id, &button.kind, cx),
-                ..button
-            })
-            .collect()
     }
 
     /// Opens who reacted on `kind`'s tab (`ShowWhoReactedMenu`).
@@ -336,63 +346,6 @@ fn bubble_bg(out: bool, is_selected: bool) -> ColorId {
     }
 }
 
-/// The reaction's Telegram artwork once on disk; the first ask fetches it.
-pub(in crate::history) fn picture(
-    store: &Entity<Store>,
-    kind: &ReactionKind,
-    cx: &mut App,
-) -> Option<String> {
-    match kind {
-        ReactionKind::CustomEmoji(id) => store.update(cx, |store, cx| {
-            store.emoji_picture(&EmojiKey::Custom(*id), cx)
-        }),
-        ReactionKind::Emoji(emoji) => store.update(cx, |store, cx| {
-            let icon = store.reaction_animations(emoji, cx)?.icon?;
-            let known = store.state().chats().file(icon.id).unwrap_or(&icon);
-            if let Some(path) = &known.path {
-                return Some(path.clone());
-            }
-            store.load_userpic(icon.id, 8, cx);
-            None
-        }),
-        ReactionKind::Paid => None,
-    }
-}
-
-/// The reaction's emoji in its square: a custom one's picture, else the
-/// glyph; a star until a custom one's picture lands.
-pub(in crate::history) fn emoji(kind: &ReactionKind, picture: Option<&str>, cx: &App) -> Div {
-    let square = div()
-        .flex_none()
-        .size(px_of(REACTION_INLINE_SIZE))
-        .flex()
-        .items_center()
-        .justify_center();
-    if let Some(path) = picture {
-        return square.child(
-            crate::history::picture_cache::bounded(img(PathBuf::from(path)), cx).size_full(),
-        );
-    }
-    let glyph = match kind {
-        ReactionKind::Emoji(emoji) => emoji_presentation(emoji),
-        ReactionKind::CustomEmoji(_) | ReactionKind::Paid => "\u{2B50}".to_owned(),
-    };
-    square
-        .text_size(px(EMOJI_FONT_SIZE))
-        .line_height(px_of(REACTION_INLINE_SIZE))
-        .child(glyph)
-}
-
-/// Telegram sends "❤" without the selector that asks for its emoji look;
-/// a lone code point gets it so it does not draw as a black glyph.
-fn emoji_presentation(emoji: &str) -> String {
-    let mut chars = emoji.chars();
-    match (chars.next(), chars.next()) {
-        (Some(only), None) => format!("{only}\u{FE0F}"),
-        _ => emoji.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,18 +407,6 @@ mod tests {
         assert!(
             !shows_userpics(&reactions(vec![reaction("👍", 2, false, &[2])])),
             "one who reacted is not named"
-        );
-    }
-
-    #[test]
-    fn lone_code_points_ask_for_the_emoji_look() {
-        assert_eq!(emoji_presentation("\u{2764}"), "\u{2764}\u{FE0F}");
-        assert_eq!(emoji_presentation("👍"), "👍\u{FE0F}");
-        assert_eq!(emoji_presentation("\u{2764}\u{FE0F}"), "\u{2764}\u{FE0F}");
-        assert_eq!(
-            emoji_presentation("👍🏻"),
-            "👍🏻",
-            "a skin tone needs no selector"
         );
     }
 

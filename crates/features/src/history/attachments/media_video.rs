@@ -25,7 +25,7 @@ use style::media_view::{
 use style::widgets::DEFAULT_INFINITE_RADIAL_ANIMATION;
 use ui::{IconButton, InfiniteRadial, RadialState, color, font, font_height, paint_arc};
 
-use crate::player::duration_text;
+use crate::file_sizes::duration_text;
 use crate::player::{Command, RoundLink};
 use crate::px_of;
 use crate::speed::{Kind, Speed};

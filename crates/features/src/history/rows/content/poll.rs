@@ -15,7 +15,7 @@ use model::message::{Content, Message};
 use model::poll::{Poll, PollKind, PollOption};
 use style::basic::{NORMAL_FONT, SEMIBOLD_FONT};
 use style::chat::{MSG_DATE_FONT, MSG_FILE_MIN_WIDTH, MSG_PADDING};
-use style::color::ColorId;
+use style::color::{ColorId, ColorRef};
 use style::icons::Icon;
 use style::polls::{
     HISTORY_POLL_ANSWER_PADDING_NO_MEDIA as ANSWER_PADDING, HISTORY_POLL_ANSWERS_SKIP,
@@ -34,7 +34,7 @@ use style::typography::Font;
 use ui::{color, font, font_height, icon, icon_size};
 
 use crate::history::HistoryView;
-use crate::history::{OnClick, bubble::palette};
+use crate::history::OnClick;
 use crate::lang::{group_digits, tr, tr_plural};
 use crate::px_of;
 
@@ -270,7 +270,7 @@ pub(in crate::history) fn colors(out: bool, is_selected: bool, cx: &App) -> Colo
             HISTORY_POLL_OUT_CHOICE_RIGHT_SELECTED,
         ),
     };
-    let paint = |id| color(cx, palette(id));
+    let paint = |id| color(cx, ColorRef::Palette(id));
     Colors {
         text: paint(text),
         date: paint(date),

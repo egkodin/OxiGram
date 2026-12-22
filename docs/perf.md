@@ -192,7 +192,7 @@ order using a monotonic clock and captured subprocess output. This measures
 the device lookup during startup. Paths with unusable credentials also skip
 creating a TDLib runtime and client.
 
-`cargo test --locked --offline -p tg close_last_client_then_stop_receiver -- --ignored --nocapture`
+`cargo run --locked --offline -p tg --example shutdown`
 creates and closes two successive TDLib clients without credentials or a
 database. After the final update stream ends, the probe waits 50 ms and
 times the receiver join. One run took 950.90 ms before and 0.16 ms after
@@ -320,15 +320,15 @@ offline comparison.
 ```sh
 ffmpeg -nostdin -f lavfi -i testsrc2=size=1920x1080:rate=30 -frames:v 240 \
   -an -c:v libx264 -pix_fmt yuv420p -preset ultrafast /tmp/oxigram-1080p.mp4
-cargo test --locked --offline --workspace --all-features --lib --no-run
+cargo build --locked --offline -p media --all-features --example video_rss
 OXIGRAM_OFFLINE_CLIP=/tmp/oxigram-1080p.mp4 python3 -c '
 import resource, subprocess, sys
 subprocess.run(sys.argv[1:], check=True)
 print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
-' /path/to/media-test-binary --ignored --exact video::tests::offline_video_rss_workload
+' target/debug/examples/video_rss
 ```
 
-Use the media test executable printed by Cargo and the pinned static
+Use the example executable from the active target directory and the pinned static
 FFmpeg recipe from `scripts/build-ffmpeg.sh`.
 
 ### macOS bundle size

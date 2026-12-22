@@ -605,13 +605,3 @@ impl Player {
         cx.notify();
     }
 }
-
-/// "0:07", "12:30", "1:02:03" (`FormatDurationText`).
-pub(crate) fn duration_text(seconds: i32) -> String {
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
-}

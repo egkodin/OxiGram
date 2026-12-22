@@ -4,13 +4,25 @@ use std::io::{BufRead as _, BufReader};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use wait_timeout::ChildExt as _;
 
 const EXE: &str = env!("CARGO_BIN_EXE_oxigram");
 const PROXY_EXE: &str = env!("CARGO_BIN_EXE_oxigram-proxy");
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 struct Guard(Child);
+
+impl Guard {
+    fn expect_success(mut self) {
+        let status = self
+            .0
+            .wait_timeout(TIMEOUT)
+            .expect("wait for helper")
+            .expect("helper exit deadline");
+        assert!(status.success(), "{status}");
+    }
+}
 
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -69,15 +81,7 @@ fn helper_binds_on_loopback_and_exits_when_parent_pipe_closes() {
     assert!(other_secret != secret, "proxy reused the startup secret");
     drop(TcpStream::connect_timeout(&endpoint.into(), TIMEOUT).expect("connect to loopback"));
     drop(child.0.stdin.take());
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        if let Some(status) = child.0.try_wait().expect("valid helper test fixture") {
-            assert!(status.success());
-            break;
-        }
-        assert!(Instant::now() < deadline, "helper did not exit after EOF");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    child.expect_success();
     assert!(TcpStream::connect_timeout(&endpoint.into(), Duration::from_millis(100)).is_err());
     drop(second);
 }
@@ -108,13 +112,5 @@ fn public_health_check_needs_no_proxy_configuration() {
         .expect("valid helper test fixture")
         .expect("valid helper test fixture");
     assert!(line.starts_with("tg-ws-proxy listened on 127.0.0.1:"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        if let Some(status) = child.0.try_wait().expect("valid helper test fixture") {
-            assert!(status.success());
-            break;
-        }
-        assert!(Instant::now() < deadline, "health check did not exit");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    child.expect_success();
 }

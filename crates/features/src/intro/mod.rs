@@ -10,6 +10,7 @@ mod code;
 mod code_input;
 mod email;
 mod errors;
+pub mod managed_proxy;
 mod new_password;
 mod password;
 mod phone;

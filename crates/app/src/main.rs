@@ -11,6 +11,10 @@ mod shutdown;
 mod tg_ws_proxy;
 mod updates;
 
+// TDLib permits one receiver per process, including in parallel test runs.
+#[cfg(test)]
+static TDLIB_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 use anyhow::Context as _;
 use gpui::{App, QuitMode, SharedString};
 use model::{Environment, Parameters, Secret};

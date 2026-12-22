@@ -232,7 +232,7 @@ impl PrivacyPage {
         let auto_delete = match loaded.auto_delete {
             None => loading,
             Some(0) => tr(cx, key::lng_settings_ttl_after_off),
-            Some(seconds) => crate::message_presentation::service::ttl(strings(cx), seconds).into(),
+            Some(seconds) => crate::lang::ttl(strings(cx), seconds).into(),
         };
         let mut items = vec![
             rows::skip_by(SETTINGS_PRIVACY_SKIP),

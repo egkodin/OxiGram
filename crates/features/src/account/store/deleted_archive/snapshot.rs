@@ -10,9 +10,10 @@ use model::message::{Content, Expired, Service};
 use model::poll::{Poll, PollKind};
 use serde::{Deserialize, Serialize};
 
+use crate::file_sizes::duration_text;
 use crate::lang::format_phone;
-use crate::message_presentation::service::{call_length, names, ttl, user_name};
-use crate::player::duration_text;
+use crate::lang::{call_length, names, ttl};
+use crate::message_presentation::service::user_name;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

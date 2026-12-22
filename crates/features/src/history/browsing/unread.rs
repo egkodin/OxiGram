@@ -52,6 +52,59 @@ struct CornerButtons {
 }
 
 impl CornerButtons {
+    fn build(
+        show_down: bool,
+        counts: (i32, bool, i32, i32),
+        cx: &App,
+        jump: impl Fn(Option<Unread>, &mut App) + Clone + 'static,
+    ) -> Vec<AnyElement> {
+        let (unread, is_muted, mentions, reactions) = counts;
+        let mut buttons = CornerButtons::new();
+        if show_down {
+            let jump = jump.clone();
+            buttons.push(
+                "history-down",
+                &HISTORY_TO_DOWN,
+                unread,
+                is_muted,
+                move |_, _, cx| {
+                    jump(None, cx);
+                },
+                cx,
+            );
+        }
+        for (id, st, count, kind) in [
+            (
+                "history-mentions",
+                &HISTORY_UNREAD_MENTIONS,
+                mentions,
+                Unread::Mentions,
+            ),
+            (
+                "history-reactions",
+                &HISTORY_UNREAD_REACTIONS,
+                reactions,
+                Unread::Reactions,
+            ),
+        ] {
+            if count <= 0 {
+                continue;
+            }
+            let jump = jump.clone();
+            buttons.push(
+                id,
+                st,
+                count,
+                false,
+                move |_, _, cx| {
+                    jump(Some(kind), cx);
+                },
+                cx,
+            );
+        }
+        buttons.items
+    }
+
     fn new() -> Self {
         Self {
             items: Vec::new(),
@@ -160,51 +213,18 @@ impl HistoryView {
                     chat.unread_reactions,
                 )
             });
-        let (unread, is_muted, mentions, reactions) = counts.unwrap_or_default();
-        let mut buttons = CornerButtons::new();
-        if self.is_down_shown {
-            let weak = cx.weak_entity();
-            buttons.push(
-                "history-down",
-                &HISTORY_TO_DOWN,
-                unread,
-                is_muted,
-                move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| this.scroll_down(cx));
-                },
-                cx,
-            );
-        }
-        for (id, st, count, kind) in [
-            (
-                "history-mentions",
-                &HISTORY_UNREAD_MENTIONS,
-                mentions,
-                Unread::Mentions,
-            ),
-            (
-                "history-reactions",
-                &HISTORY_UNREAD_REACTIONS,
-                reactions,
-                Unread::Reactions,
-            ),
-        ] {
-            if count <= 0 {
-                continue;
-            }
-            let weak = cx.weak_entity();
-            buttons.push(
-                id,
-                st,
-                count,
-                false,
-                move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| this.open_unread(kind, cx));
-                },
-                cx,
-            );
-        }
-        buttons.items
+        let weak = cx.weak_entity();
+        CornerButtons::build(
+            self.is_down_shown,
+            counts.unwrap_or_default(),
+            cx,
+            move |target, cx| {
+                let _ = weak.update(cx, |this, cx| match target {
+                    Some(kind) => this.open_unread(kind, cx),
+                    None => this.scroll_down(cx),
+                });
+            },
+        )
     }
 
     /// Jumps to the oldest unread mention or reaction and reads it

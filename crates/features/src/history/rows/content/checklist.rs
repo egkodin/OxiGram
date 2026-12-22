@@ -18,7 +18,7 @@ use style::chat::{
     HISTORY_CHECKLIST_BOTTOM_TOP, HISTORY_CHECKLIST_CHECKED_TOP, HISTORY_CHECKLIST_TASK_PADDING,
     MEDIA_UNREAD_SIZE, MSG_DATE_FONT, MSG_FILE_MIN_WIDTH, MSG_PADDING,
 };
-use style::color::ColorId;
+use style::color::{ColorId, ColorRef};
 use style::geometry::Px;
 use style::polls::{
     HISTORY_POLL_ANSWERS_SKIP, HISTORY_POLL_BOTTOM_BUTTON_SKIP, HISTORY_POLL_CHOICE_RIGHT,
@@ -29,8 +29,8 @@ use style::polls::{
 use ui::{font_height, icon, icon_size};
 
 use crate::history::HistoryView;
+use crate::history::OnClick;
 use crate::history::poll::{Colors, colors, radio, text};
-use crate::history::{OnClick, bubble::palette};
 use crate::lang::{tr, tr_plural, tr_with};
 use crate::peer_menu::send;
 use crate::px_of;
@@ -232,7 +232,7 @@ fn status_mark(is_done: bool, file: ColorId, dot: gpui::Hsla) -> gpui::Div {
     let diameter = px_of(HISTORY_POLL_RADIO.diameter);
     let mark = if is_done {
         icon(style::polls::HISTORY_POLL_IN_CHOSEN)
-            .color(palette(file))
+            .color(ColorRef::Palette(file))
             .into_any_element()
     } else {
         div()

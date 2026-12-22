@@ -194,54 +194,71 @@ impl Session {
         grouping: Grouping,
         options: SendOptions,
     ) -> io::Result<()> {
-        let groups = groups(&attachments, grouping);
-        let caption_at = captioned(&groups).filter(|_| !caption.trim().is_empty());
         let Key { chat, topic } = to;
-        let mut files = attachments.into_iter();
-        for (range, album) in groups {
-            // A non-album range can contain many separate messages.
-            let step = if album.is_some() { range.len() } else { 1 };
-            for start in range.clone().step_by(step) {
-                let mut pending = Unsubmitted::default();
-                let mut contents = Vec::with_capacity(step);
-                for (offset, item) in files.by_ref().take(step).enumerate() {
-                    let file = pending.input(&item.source, self.rounds.as_ref())?;
-                    let caption =
-                        (caption_at == Some(start + offset)).then(|| caption.trim().to_owned());
-                    contents.push(content(item.kind, file, caption));
-                }
-                let handed_off = std::mem::take(&mut pending.0);
-                let result = if album.is_some() {
-                    self.client()
-                        .request(&SendMessageAlbum {
-                            chat_id: chat.0,
-                            topic_id: topic.map(|t| Box::new(t.to_td())),
-                            reply_to: reply(reply_to),
-                            options: options.to_td(),
-                            input_message_contents: contents,
-                        })
-                        .await
-                        .map(drop)
-                        .map_err(RequestError::from)
-                } else {
-                    let Some(content) = contents.pop() else {
-                        unreachable!("nonempty group")
-                    };
-                    self.send_recording(to, reply_to, content, options).await
+        for batch in batches(attachments, caption, grouping, self.rounds.as_ref()) {
+            let (mut contents, mut pending) = batch?;
+            let handed_off = std::mem::take(&mut pending.0);
+            let result = if contents.len() > 1 {
+                self.client()
+                    .request(&SendMessageAlbum {
+                        chat_id: chat.0,
+                        topic_id: topic.map(|t| Box::new(t.to_td())),
+                        reply_to: reply(reply_to),
+                        options: options.to_td(),
+                        input_message_contents: contents,
+                    })
+                    .await
+                    .map(drop)
+                    .map_err(RequestError::from)
+            } else {
+                let Some(content) = contents.pop() else {
+                    unreachable!("nonempty group")
                 };
-                if result
-                    .as_ref()
-                    .is_err_and(RequestError::definitely_rejected)
-                {
-                    for staged in handed_off {
-                        staged.discard();
-                    }
+                self.send_recording(to, reply_to, content, options).await
+            };
+            if result
+                .as_ref()
+                .is_err_and(RequestError::definitely_rejected)
+            {
+                for staged in handed_off {
+                    staged.discard();
                 }
-                result.map_err(io::Error::other)?;
             }
+            result.map_err(io::Error::other)?;
         }
         Ok(())
     }
+}
+
+/// Albums use one request. Ungrouped files each need their own request.
+fn request_sizes(groups: Vec<(Range<usize>, Option<Album>)>) -> impl Iterator<Item = usize> {
+    groups.into_iter().flat_map(|(range, album)| {
+        let size = if album.is_some() { range.len() } else { 1 };
+        range.step_by(size).map(move |_| size)
+    })
+}
+
+/// Prepare just one request at a time. Dropping an unsubmitted batch releases its scratch files.
+fn batches<'a>(
+    attachments: Vec<Attachment>,
+    caption: &'a str,
+    grouping: Grouping,
+    outbox: Option<&'a Outbox>,
+) -> impl Iterator<Item = io::Result<(Vec<InputMessageContent>, Unsubmitted)>> + 'a {
+    let groups = groups(&attachments, grouping);
+    let caption = caption.trim();
+    let caption_at = captioned(&groups).filter(|_| !caption.is_empty());
+    let mut files = attachments.into_iter().enumerate();
+    request_sizes(groups).map(move |size| {
+        let mut pending = Unsubmitted::default();
+        let mut contents = Vec::with_capacity(size);
+        for (index, item) in files.by_ref().take(size) {
+            let file = pending.input(&item.source, outbox)?;
+            let caption = (caption_at == Some(index)).then(|| caption.to_owned());
+            contents.push(content(item.kind, file, caption));
+        }
+        Ok((contents, pending))
+    })
 }
 
 // If preparing the next member of an album fails, nothing in this batch was submitted.
@@ -441,6 +458,24 @@ mod tests {
             local(PHOTO),
             InputMessageContent::InputMessagePhoto(_)
         ));
+    }
+
+    #[test]
+    fn batches_keep_files_separate_and_caption_only_the_last() -> io::Result<()> {
+        let files = (0..3).map(|_| attachment(AttachmentKind::File)).collect();
+        let mut requests = batches(files, " caption ", Grouping::Separate, None);
+        for expected in [None, None, Some("caption")] {
+            let (contents, _) = requests.next().expect("one request per file")?;
+            let [InputMessageContent::InputMessageDocument(file)] = contents.as_slice() else {
+                panic!("expected one document");
+            };
+            assert_eq!(
+                file.caption.as_ref().map(|text| text.text.as_str()),
+                expected
+            );
+        }
+        assert!(requests.next().is_none());
+        Ok(())
     }
 
     #[test]

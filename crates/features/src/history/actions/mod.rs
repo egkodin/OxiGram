@@ -3,6 +3,7 @@
 mod delete;
 mod deleted_messages;
 pub(super) use delete::bind_keys as bind_delete_keys;
+pub(super) mod gestures;
 pub(super) mod link_menus;
 mod polls;
 pub(super) mod reacting;

@@ -29,6 +29,7 @@ use style::color::{ColorId, ColorRef};
 use style::icons::Icon;
 use ui::{color, font, font_height};
 
+use crate::file_sizes::duration_text;
 use crate::file_sizes::{progress_text, size_text};
 use crate::history::HistoryView;
 use crate::history::OnClick;
@@ -38,7 +39,6 @@ use crate::history::media_video::Ending;
 use crate::history::picture::{Center, Photo, Shape, Video};
 use crate::history::round_seek::Ring;
 use crate::lang::{strings, tr};
-use crate::player::duration_text;
 use crate::px_of;
 use crate::streaming::Playable;
 

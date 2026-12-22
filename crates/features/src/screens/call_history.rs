@@ -23,9 +23,9 @@ use style::widgets::DEFAULT_PEER_LIST_ITEM;
 use ui::{BoxFrame, RoundButton, Userpic, UserpicSource, color, font, font_height, icon};
 
 use crate::dialogs::photo_userpic;
+use crate::file_sizes::duration_text;
 use crate::lang::{strings, tr};
 use crate::layers::{Dismiss, Layers};
-use crate::player::duration_text;
 use crate::presentation::date_format;
 use crate::{Store, peer_list, px_of};
 

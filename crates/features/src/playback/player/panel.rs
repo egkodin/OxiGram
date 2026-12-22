@@ -24,7 +24,7 @@ use ui::{color, font, font_height};
 
 use super::track_label::track_label;
 use super::{Player, Playing, QueueItem, Track};
-use crate::player::duration_text;
+use crate::file_sizes::duration_text;
 use crate::px_of;
 
 /// `Panel::showFromOther` and the leave timers.

@@ -4,14 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{ClipboardEntry, ClipboardItem, Context, ImageFormat, PathPromptOptions, Window};
-use i18n::key;
+use gpui::{ClipboardEntry, ClipboardItem, ImageFormat};
+
 mod photo;
 use model::send_files::{Attachment, AttachmentKind, AttachmentSource};
-
-use crate::history::HistoryView;
-use crate::history::send_files_box::Compression;
-use crate::lang::tr;
 
 /// The server takes photos up to this size (`PreparedFile::Type::Photo`).
 const PHOTO_SIZE_LIMIT: u64 = 10 * 1024 * 1024;
@@ -23,6 +19,13 @@ const PHOTO_RATIO_LIMIT: u32 = 20;
 const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp", "tif", "tiff"];
 // shortcut: by extension; tdesktop asks the video decoder, which comes in M5.
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "m4v"];
+
+/// Whether photos and videos go compressed or as files (`SendFilesWay`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::history) enum Compression {
+    Compressed,
+    AsFiles,
+}
 
 pub(in crate::history) struct Prepared {
     source: AttachmentSource,
@@ -164,7 +167,7 @@ fn image_extension(format: ImageFormat) -> &'static str {
 }
 
 impl Pasted {
-    fn prepare(self) -> std::io::Result<Vec<Prepared>> {
+    pub(super) fn prepare(self) -> std::io::Result<Vec<Prepared>> {
         use std::io::Write as _;
         match self {
             Self::Files(paths) => Ok(prepare(paths)),
@@ -188,73 +191,6 @@ impl Pasted {
                 Ok(vec![file])
             }
         }
-    }
-}
-
-impl HistoryView {
-    /// The attach button: the system's file picker (`chooseAttach`).
-    pub(in crate::history) fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(tr(cx, key::lng_choose_files)),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let paths = match paths.await {
-                Ok(Ok(Some(paths))) => paths,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "choosing files failed");
-                    return;
-                }
-            };
-            // The view is gone once its chat closed.
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.confirm_files(Pasted::Files(paths), Compression::Compressed, window, cx);
-            });
-        })
-        .detach();
-    }
-
-    /// Takes a paste of files or an image; `false` leaves it to the field.
-    pub(in crate::history) fn paste_files(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(pasted) = cx.read_from_clipboard().and_then(pasted) else {
-            return false;
-        };
-        self.confirm_files(pasted, Compression::Compressed, window, cx);
-        true
-    }
-
-    /// Prepares the attachments off the main thread, then asks how to send them.
-    pub(in crate::history) fn confirm_files(
-        &mut self,
-        input: Pasted,
-        compression: Compression,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let task = cx
-            .background_executor()
-            .spawn(async move { input.prepare() });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(prepared) = task.await else {
-                tracing::warn!("cannot keep the pasted image");
-                return;
-            };
-            if prepared.is_empty() {
-                return;
-            }
-            // The view is gone once its chat closed.
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.show_send_files(prepared, compression, window, cx);
-            });
-        })
-        .detach();
     }
 }
 

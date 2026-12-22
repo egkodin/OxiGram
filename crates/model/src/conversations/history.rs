@@ -163,6 +163,11 @@ impl History {
         }
     }
 
+    /// Borrow the loaded messages in display order without sharing their storage.
+    pub fn loaded_messages(&self) -> impl Iterator<Item = &Message> {
+        self.messages.iter().map(Arc::as_ref)
+    }
+
     pub fn messages(&self) -> &[Arc<Message>] {
         &self.messages
     }

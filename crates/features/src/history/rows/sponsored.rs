@@ -284,19 +284,6 @@ impl HistoryView {
         self.show_premium_feature(feature, window, cx);
     }
 
-    /// A Premium feature's title and what it gives, for a user without it.
-    // shortcut: a plain box instead of the Premium preview with its video and subscribe button; with Premium (M13).
-    pub(in crate::history) fn show_premium_feature(
-        &self,
-        (title, about): (i18n::Key, i18n::Key),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut args = ConfirmArgs::new(Markup::plain(tr(cx, about)));
-        args.title = Some(tr(cx, title));
-        boxes::confirm(&self.layers, args, window, cx);
-    }
-
     /// "Advertiser info", "About These Ads", "Report Ad" and "Hide"
     /// (`FillSponsored`).
     // shortcut: the advertiser info is listed in the menu instead of a submenu that copies it.

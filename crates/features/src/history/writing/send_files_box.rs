@@ -4,8 +4,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels,
-    Point, Render, Styled, Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
+    PathPromptOptions, Pixels, Point, Render, Styled, Subscription, WeakEntity, Window, div,
+    prelude::*, px,
 };
 use i18n::key;
 use model::send::SendOptions;
@@ -25,20 +26,13 @@ use ui::{
 
 use crate::file_sizes::size_text;
 use crate::history::HistoryView;
-use crate::history::attach::Prepared;
+use crate::history::attach::{Compression, Pasted, Prepared, pasted};
 use crate::history::field_bar::FieldBar;
 use crate::history::send_menu::OnOptions;
 use crate::lang::{tr, tr_plural};
 use crate::layers::{Dismiss, Layers, OnDismiss};
 use crate::px_of;
 use crate::store::spawn;
-
-/// Whether photos and videos go compressed or as files (`SendFilesWay`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::history) enum Compression {
-    Compressed,
-    AsFiles,
-}
 
 type OnSend =
     Rc<dyn Fn(Vec<Prepared>, Compression, String, Grouping, SendOptions, &mut Window, &mut App)>;
@@ -327,10 +321,77 @@ impl Render for SendFilesBox {
 }
 
 impl HistoryView {
+    /// The attach button: the system's file picker (`chooseAttach`).
+    pub(in crate::history) fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(tr(cx, key::lng_choose_files)),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match paths.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "choosing files failed");
+                    return;
+                }
+            };
+            // The view is gone once its chat closed.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.confirm_files(Pasted::Files(paths), Compression::Compressed, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Takes a paste of files or an image; `false` leaves it to the field.
+    pub(in crate::history) fn paste_files(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pasted) = cx.read_from_clipboard().and_then(pasted) else {
+            return false;
+        };
+        self.confirm_files(pasted, Compression::Compressed, window, cx);
+        true
+    }
+
+    /// Prepares the attachments off the main thread, then asks how to send them.
+    pub(in crate::history) fn confirm_files(
+        &mut self,
+        input: Pasted,
+        compression: Compression,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = cx
+            .background_executor()
+            .spawn(async move { input.prepare() });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(prepared) = task.await else {
+                tracing::warn!("cannot keep the pasted image");
+                return;
+            };
+            if prepared.is_empty() {
+                return;
+            }
+            // The view is gone once its chat closed.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.show_send_files(prepared, compression, window, cx);
+            });
+        })
+        .detach();
+    }
+}
+
+impl HistoryView {
     /// Opens the box for `files` with the field's text as the caption,
     /// which goes back to the field if the box closes unsent
     /// (`HistoryWidget::confirmSendingFiles`).
-    pub(in crate::history) fn show_send_files(
+    fn show_send_files(
         &mut self,
         files: Vec<Prepared>,
         compression: Compression,

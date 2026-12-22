@@ -21,6 +21,7 @@ use crate::history::{HistoryView, OnClick};
 use crate::px_of;
 
 pub(in crate::history) mod cache;
+mod round_float;
 
 /// Photos in view load before userpics (TDLib's 1..=32, higher first).
 pub(in crate::history) const PHOTO_PRIORITY: i32 = 16;

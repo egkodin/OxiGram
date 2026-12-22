@@ -68,3 +68,8 @@ pub fn init(cx: &mut App) -> Result<(), FontError> {
     popup_menu::bind_keys(cx);
     Ok(())
 }
+
+/// Fixed origin for relative times. Tests advance by explicit offsets only.
+#[cfg(test)]
+static TEST_EPOCH: std::sync::LazyLock<std::time::Instant> =
+    std::sync::LazyLock::new(|| gpui::PlatformDispatcher::now(&gpui::TestDispatcher::new(0)));

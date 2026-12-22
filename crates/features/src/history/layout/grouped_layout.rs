@@ -2,7 +2,7 @@
 //! video of an album goes, and which of the album's edges it touches.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Rect {
+pub(in crate::history) struct Rect {
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -11,7 +11,7 @@ pub(super) struct Rect {
 
 /// The album's edges a part touches (`RectParts`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Sides {
+pub(in crate::history) struct Sides {
     pub left: bool,
     pub top: bool,
     pub right: bool,
@@ -19,7 +19,7 @@ pub(super) struct Sides {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Placed {
+pub(in crate::history) struct Placed {
     pub rect: Rect,
     pub sides: Sides,
 }
@@ -63,7 +63,7 @@ struct Layouter {
 }
 
 /// Places `sizes` (each part's width and height) in at most `max_width`.
-pub(super) fn layout(
+pub(in crate::history) fn layout(
     sizes: &[(i32, i32)],
     max_width: i32,
     min_width: i32,

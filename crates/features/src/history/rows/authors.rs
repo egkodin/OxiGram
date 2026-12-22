@@ -7,8 +7,8 @@ use model::State;
 use model::chat::ChatKind;
 use model::message::{Message, Sender};
 
-use crate::dialogs::photo_userpic;
 use crate::history::headers::{self, ForwardHeader};
+use crate::history::sender_face;
 use crate::history::{HistoryEvent, HistoryView};
 use crate::history::{OnClick, bubble::Author};
 use crate::lang::strings;
@@ -112,25 +112,5 @@ pub(in crate::history) fn sender_color(state: &State, message: &Message) -> i32 
     match message.sender {
         Sender::User(id) => state.chats().user(id).map_or(0, |user| user.accent_color),
         Sender::Chat(id) => state.chats().chat(id).map_or(0, |chat| chat.accent_color),
-    }
-}
-
-/// A sender's name, color and userpic, with the photo file to download.
-pub(in crate::history) fn sender_face(
-    chats: model::chats::ChatDirectory<'_>,
-    sender: Sender,
-) -> Option<(String, i32, (ui::UserpicSource, Option<FileId>))> {
-    match sender {
-        Sender::User(id) => {
-            let user = chats.user(id)?;
-            let name = user.name();
-            let userpic = photo_userpic(chats, user.photo.as_ref(), user.accent_color, &name);
-            Some((name, user.accent_color, userpic))
-        }
-        Sender::Chat(id) => {
-            let chat = chats.chat(id)?;
-            let userpic = photo_userpic(chats, chat.photo.as_ref(), chat.accent_color, &chat.title);
-            Some((chat.title.clone(), chat.accent_color, userpic))
-        }
     }
 }
