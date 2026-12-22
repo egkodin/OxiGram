@@ -3,6 +3,8 @@
 //! old one closed (log out of the only account, or QR login switching to a
 //! phone number). An account that logs out while others stay is removed.
 
+mod recovery;
+
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -20,6 +22,7 @@ use crate::{desktop, notifications::AccountNotifications, paths, shutdown};
 /// What every client of this run needs.
 struct Connection {
     runtime: tg::Runtime,
+    recovery_dialogs: futures::lock::Mutex<()>,
     /// The first account's; the others differ in their directories.
     parameters: Parameters,
     data: PathBuf,
@@ -64,6 +67,7 @@ pub(crate) fn start(
     shutdown::set_stopper(cx, runtime.stopper());
     let connection = Rc::new(Connection {
         runtime,
+        recovery_dialogs: futures::lock::Mutex::new(()),
         parameters,
         data,
         proxy,
@@ -158,20 +162,34 @@ fn pump(
                         .proxy
                         .as_ref()
                         .map(|proxy| session.prepare_managed_proxy(proxy));
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let db = crate::database::prepare(std::path::Path::new(
-                                &parameters.database_directory,
-                            ))?;
-                            let rekey = db.open(&opening, &parameters).await?;
-                            anyhow::Ok((db, rekey))
-                        })
-                        .await;
-                    let Ok(database) = result else {
-                        database_error(cx).await;
-                        failed = true;
-                        continue;
+                    let database = match recovery::open(
+                        client.id.0,
+                        parameters,
+                        opening,
+                        &client.connection.recovery_dialogs,
+                        cx,
+                    )
+                    .await
+                    {
+                        Ok(Some(database)) => database,
+                        Ok(None) => {
+                            failed = true;
+                            continue;
+                        }
+                        Err(error) => {
+                            if error.is::<crate::database::LegacyUnavailable>() {
+                                startup_error(
+                                    cx,
+                                    "Cannot access the original profile credential",
+                                    "Unlock or restore the original system credential store and reopen OxiGram. Your profile has not been reset. Do not delete it.",
+                                )
+                                .await;
+                            } else {
+                                database_error(cx).await;
+                            }
+                            failed = true;
+                            continue;
+                        }
                     };
                     if let Some(proxy) = proxy
                         && proxy.await.is_err()

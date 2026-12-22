@@ -1,13 +1,23 @@
-//! One local database key per profile, shared with the archive key derivation.
+//! Per-profile database keys: local files for new profiles, opt-in protected access for old ones.
 use anyhow::{Context as _, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use model::{Parameters, Secret, Session};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+mod legacy;
+#[cfg(test)]
+mod recovery_tests;
+pub(crate) use legacy::{Marker as LegacyConsent, Unavailable as LegacyUnavailable};
+
+enum Pending {
+    Local(PathBuf),
+    Legacy(LegacyConsent),
+}
+
 pub(super) struct Database {
     key: Secret,
-    pending: Option<PathBuf>,
+    pending: Option<Pending>,
 }
 
 fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
@@ -57,6 +67,18 @@ fn read_key(path: &Path) -> anyhow::Result<(Secret, bool)> {
 }
 
 pub(super) fn prepare(dir: &Path) -> anyhow::Result<Database> {
+    prepare_with(dir, None, legacy::load_key)
+}
+
+pub(super) fn prepare_approved(dir: &Path, consent: &LegacyConsent) -> anyhow::Result<Database> {
+    prepare_with(dir, Some(consent), legacy::load_key)
+}
+
+fn prepare_with(
+    dir: &Path,
+    consent: Option<&LegacyConsent>,
+    load: impl FnOnce(&str) -> anyhow::Result<Secret>,
+) -> anyhow::Result<Database> {
     let root = dir.parent().context("missing account directory")?;
     for folder in [dir, &root.join(crate::paths::FILES_DIR)] {
         crate::paths::create_private(folder)?;
@@ -79,12 +101,16 @@ pub(super) fn prepare(dir: &Path) -> anyhow::Result<Database> {
         .write(true)
         .open(root.join("database-key.lock"))?;
     lock.try_lock().context("profile key is being prepared")?;
-    if !path.try_exists()? {
-        // An older installation may still need its original key for both databases.
-        ensure!(
-            !root.join("database-key-id").try_exists()?,
-            "original database key required"
-        );
+    let missing = match path.symlink_metadata() {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => return Err(e.into()),
+    };
+    if missing {
+        if let Some(marker) = LegacyConsent::read(root)? {
+            return marker.open(consent, load);
+        }
+        ensure!(consent.is_none(), "legacy profile changed");
         let legacy = dir.read_dir()?.next().transpose()?.is_some();
         let key = Secret::new(STANDARD.encode(random::<32>()?));
         key_file(&path, &key, legacy)?.persist_noclobber(&path)?;
@@ -92,7 +118,7 @@ pub(super) fn prepare(dir: &Path) -> anyhow::Result<Database> {
     let (key, legacy) = read_key(&path)?;
     Ok(Database {
         key,
-        pending: legacy.then_some(path),
+        pending: legacy.then_some(Pending::Local(path)),
     })
 }
 
@@ -117,13 +143,18 @@ impl Database {
     }
 
     pub(super) async fn finish(self, session: &Session, rekey: bool) -> anyhow::Result<()> {
-        if let Some(path) = self.pending {
+        if let Some(target) = self.pending {
             // TDLib accepts setDatabaseEncryptionKey only after authorization.
             if rekey {
                 session.encrypt_database(&self.key).await?;
             }
-            ensure!(read_key(&path)?.0 == self.key, "profile key changed");
-            key_file(&path, &self.key, false)?.persist(&path)?;
+            match target {
+                Pending::Local(path) => {
+                    ensure!(read_key(&path)?.0 == self.key, "profile key changed");
+                    key_file(&path, &self.key, false)?.persist(&path)?;
+                }
+                Pending::Legacy(marker) => marker.finish()?,
+            }
         }
         Ok(())
     }
@@ -135,7 +166,7 @@ mod tests {
     use model::{Environment, Parameters, Secret, Session, Views};
     use td_api::functions::{Close, SetLogVerbosityLevel};
 
-    fn parameters(temp: &tempfile::TempDir) -> Parameters {
+    pub(super) fn parameters(temp: &tempfile::TempDir) -> Parameters {
         let dir = |name: &str| temp.path().join(name).to_string_lossy().into_owned();
         Parameters {
             environment: Environment::Test,
@@ -243,7 +274,7 @@ mod tests {
         };
         let db = super::Database {
             key,
-            pending: Some(temp.path().join("migrating")),
+            pending: Some(super::Pending::Local(temp.path().join("migrating"))),
         };
         let mut openings = Vec::new();
         for create in [true, false] {
@@ -304,7 +335,9 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("legacy"), []).unwrap();
         let db = super::prepare(&dir).unwrap();
-        let path = db.pending.unwrap();
+        let Some(super::Pending::Local(path)) = db.pending else {
+            panic!("expected local migration");
+        };
         super::key_file(&path, &db.key, false)
             .unwrap()
             .persist(&path)

@@ -1,5 +1,16 @@
 # Progress
 
+## Compatibility for existing encrypted accounts (2026-12-22)
+
+- 0.1.15 refused to open a pre-existing OS-backed profile. Startup now offers
+  to retain its original protected credential. Consent is remembered per
+  account and the secret is not exported, replaced or deleted. New and
+  already migrated profiles keep their 0.1.15 behavior.
+- Regression coverage includes declining/granting access, multiple accounts,
+  an interrupted legacy migration and reopening a disposable TDLib database
+  with its original key. No personal Telegram account or system credential
+  was used for development.
+
 ## Architecture and test clocks (2026-12-21)
 
 The deslop-please 0.3.0 audit went from 47 findings on macOS and 46 on Linux and Windows to zero on all three targets and the default configuration. No thresholds, exclusions or allowlists changed.

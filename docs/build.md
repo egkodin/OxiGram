@@ -145,7 +145,7 @@ Add `media/static-ffmpeg` where required by the native build setup above.
 
 ## Local profiles and lock
 
-OxiGram stores a random 32-byte key as Base64 in `database-key` beside each
+For new profiles, OxiGram stores a random 32-byte key as Base64 in `database-key` beside each
 account's `tdata` directory. The same key protects the local deleted-message
 archive. Anyone who copies the entire profile can obtain the key. Protect the
 profile and backups using disk encryption and private account permissions.
@@ -153,19 +153,26 @@ Unencrypted legacy databases migrate after authorization.
 
 ### Upgrading an encrypted profile
 
-Quit OxiGram and back up the profile first. If you have `database-key-id`
-but no `database-key`, the app stops to preserve your existing data.
-For each such account, use the previous system credential manager to export
-the original password for service `OxiGram.TDLib` and the account identifier
-in `database-key-id` (omit the optional `migrate:` prefix when looking it up).
-Save the 44-character Base64 password, without quotes, in a private plain
-text file named `database-key` in the same folder. If the identifier had a
-`migrate:` prefix, prepend it to the saved password too. Use mode 600 on
-macOS and Linux and restrict access to your Windows account on Windows.
-Restart and verify access before making any changes to your backup.
-Do not paste this secret in chat, logs or shell commands. If unavailable,
-keep the old profile intact and use a new empty `OXIGRAM_DATA_DIR` to sign
-in again. This cannot recover locally archived messages.
+Quit OxiGram and back up the original profile before upgrading. In 0.1.15,
+older encrypted accounts could not start without a manual key transfer.
+The compatibility fix lets you keep the original account in place instead.
+For an account with an old lookup marker and no local key file, choose
+**Use existing protection** to open its database and archive using the original
+system credential. Only the lookup ID is saved as consent, never the secret.
+The choice is remembered per account; the OS can still request permission.
+New profiles and accounts that already use a local key never query the store.
+
+For a 0.1.15 local-key profile, restore the original private `database-key`
+from that same account’s backup if missing or damaged; ensure only your OS
+account can read it (mode 600 on Unix). A different account’s file or a newly
+generated key cannot unlock the existing database.
+
+Choosing **Quit** leaves the profile and credential untouched. If the original
+credential is locked or missing, unlock or restore the original system store
+and restart. Do not remove the account folder or replace a missing credential:
+logging in again does not restore a local-only archive. Do not send secrets to
+anyone or put them in logs. To withdraw remembered permission, quit and remove
+only the non-secret `database-key-store-approved` flag from that account.
 
 To enable the local screen lock, open **Settings → Privacy and Security →
 Local Passcode**. Enter at least eight characters twice. This protects the UI
