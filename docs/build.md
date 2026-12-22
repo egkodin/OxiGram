@@ -145,24 +145,34 @@ Add `media/static-ffmpeg` where required by the native build setup above.
 
 ## Local profiles and lock
 
-Each account needs access to its system credential store (macOS Keychain,
-Windows Credential Manager or an unlocked Secret Service on Linux). OxiGram
-stores a random lookup ID alongside the account and a separate 32-byte TDLib
-database key in that store. When migrating a legacy profile, the client tries
-the new key first. Only the pending migration may retry the old empty key.
-It changes the key once authorized, before displaying the signed-in view.
-A pending marker survives interruption, so the next start tries the saved key
-first again. Keep the profile, its marker and its credential together. A lost
-key cannot be regenerated from the account folder. If opening fails, check
-the vault and permissions, then restart. Preserve the old directory if a new
-login in an empty profile becomes necessary.
+OxiGram stores a random 32-byte key as Base64 in `database-key` beside each
+account's `tdata` directory. The same key protects the local deleted-message
+archive. Anyone who copies the entire profile can obtain the key. Protect the
+profile and backups using disk encryption and private account permissions.
+Unencrypted legacy databases migrate after authorization.
+
+### Upgrading an encrypted profile
+
+Quit OxiGram and back up the profile first. If you have `database-key-id`
+but no `database-key`, the app stops to preserve your existing data.
+For each such account, use the previous system credential manager to export
+the original password for service `OxiGram.TDLib` and the account identifier
+in `database-key-id` (omit the optional `migrate:` prefix when looking it up).
+Save the 44-character Base64 password, without quotes, in a private plain
+text file named `database-key` in the same folder. If the identifier had a
+`migrate:` prefix, prepend it to the saved password too. Use mode 600 on
+macOS and Linux and restrict access to your Windows account on Windows.
+Restart and verify access before making any changes to your backup.
+Do not paste this secret in chat, logs or shell commands. If unavailable,
+keep the old profile intact and use a new empty `OXIGRAM_DATA_DIR` to sign
+in again. This cannot recover locally archived messages.
 
 To enable the local screen lock, open **Settings → Privacy and Security →
 Local Passcode**. Enter at least eight characters twice. This protects the UI
 at startup, on window close and after five minutes without keyboard, click or
 scroll activity. It hides names and previews on new notifications. Use the same
 setting and the current code to disable it. The code verifier lives in
-`local-lock` and is separate from the key in the system store. The client can
+`local-lock` and is separate from the database key file. The client can
 still sync while locked. The lock does not defend against someone with write
 access to the profile. Use OS disk encryption for downloaded media, settings,
 local backups and other files outside TDLib's database encryption.
@@ -298,11 +308,11 @@ scheduled messages, cache evictions and entries whose stored text and metadata
 exceed 16 KiB are skipped.
 The newest 256 deleted copies per account have a separate 1 MiB stored-data
 limit. Saved copies and chat choices are encrypted locally with
-XChaCha20-Poly1305. The key derives from the profile credential and account ID.
+XChaCha20-Poly1305. The key derives from the local database key and account ID.
 The account directory contains `deleted-messages-<user-id>.bin`. The filename
 reveals the numeric ID. Regular and managed proxy profiles have separate files.
 The client leaves an unreadable archive untouched. Restore the matching profile
-credential and file to reopen it. Existing archives with plain-text copies keep
+database key and file to reopen it. Existing archives with plain-text copies keep
 loading. Old plaintext files are never imported.
 
 A chat’s copy protection or auto-delete settings do not switch off the local

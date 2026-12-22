@@ -56,13 +56,6 @@ if [[ -f "$project_env" ]]; then
     source "$project_env"
     set +a
 fi
-if [[ -z "${OXIGRAM_API_ID:-}" ]]; then
-    OXIGRAM_API_ID="$(security find-generic-password -a oxigram -s oxigram.api_id -w 2>/dev/null || true)"
-fi
-if [[ -z "${OXIGRAM_API_HASH:-}" ]]; then
-    OXIGRAM_API_HASH="$(security find-generic-password -a oxigram -s oxigram.api_hash -w 2>/dev/null || true)"
-fi
-export OXIGRAM_API_ID OXIGRAM_API_HASH
 exec "$(dirname "$0")/oxigram-bin" "$@"
 LAUNCHER
 chmod +x "$launcher"

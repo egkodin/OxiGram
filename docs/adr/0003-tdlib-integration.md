@@ -116,7 +116,7 @@ preserves the other accounts' reply routing. Transient events during that
 resync can be missed. The application maps updates into model events in
 ordered background batches before applying them on the GPUI thread.
 
-Each database uses a random key in the OS credential store. The app owns the
+Each database uses a random key in a private file beside its data directory. The app owns the
 credential and legacy migration state. The model exposes typed parameter and
 key-change requests. The UI lock operates independently of TDLib. See
 [profile recovery and limitations](../build.md#local-profiles-and-lock).

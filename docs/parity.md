@@ -658,7 +658,7 @@ is the definition of done: oxigram is finished when every row is `done`, or
 | wallet | Send and receive TON, gasless transfers | M13 | todo | |
 | wallet | Collectibles (NFTs) and moving gifts | M13 | todo | |
 | wallet | Card customization (stickers, backgrounds) | M13 | todo | |
-| wallet | Key protection with the OS keychain | M13 | todo | |
+| wallet | Local wallet key protection | M13 | todo | |
 | wallet | TON Connect: connect to dApps, approve requests | M13 | todo | |
 | wallet | TON transfers between users in chats | M13 | todo | |
 

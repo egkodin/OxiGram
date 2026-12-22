@@ -1,5 +1,10 @@
 # Progress
 
+## Profile-local keys (2026-12-21)
+
+- Removed the system credential dependency on all platforms and the macOS API credential fallback in both launch scripts. The client now keeps a private database-key file per profile. A full profile copy includes the key. Older encrypted profiles require [manual key transfer](docs/build.md#upgrading-an-encrypted-profile).
+- macOS arm64 passed 36 app and helper tests plus the disposable TDLib reopen test, strict Clippy, formatting and dependency checks. Cargo audit reported seven warnings. Native Windows and Linux builds, live profiles and migration of a real account were not tested.
+
 ## PR 6: attachment lifetime, memory and transcript recovery (2026-12-19)
 
 - The send dialog reads headers, not pixels. Only a confirmed media send may convert a photo, off the UI thread, under a shared conversion budget. Large or animated WebP files that cannot be sent safely as photos stay documents. The chooser uses a file icon rather than decoding the original for a thumbnail.
@@ -33,7 +38,6 @@
 - Deslop dependency change: session → transfers::rounds → session became session → session::rounds, with transfers → session. The public rounds path remains available.
 - On macOS arm64, `cargo test --locked -p model -p features --lib` passed 359 tests with 3 ignored. Formatting, strict Clippy for model, features and oxigram (all targets, runtime-shaders), and deslop-please for aarch64-apple-darwin passed. Cargo warns about future compatibility of block 0.1.6.
 - Local development bundle signature and version checked with the existing TDLib 1.8.69 runtime and Homebrew FFmpeg. Live delivery, recognition, Linux and Windows remain unverified.
-
 ## Round-video review fixes (2026-12-18)
 
 - Windows capture discovers DirectShow devices and uses the FFmpeg/OpenH264 runtime packaged with the standalone application. Device enumeration and process startup run off the UI thread after the hold gesture.
