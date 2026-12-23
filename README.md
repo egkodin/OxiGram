@@ -17,7 +17,7 @@ An unofficial Telegram desktop client for **Windows, macOS, and Linux**, built i
 | macOS Apple Silicon | Extract the ZIP and open `OxiGram.app`. |
 | Linux x64 (Ubuntu 24.04) | Extract the ZIP and run the executable. |
 
-Read the [profile migration instructions](docs/build.md#local-profiles-and-lock) before upgrading an encrypted profile. Sign in with Telegram. Keep OxiGram in a writable folder for [signed updates](docs/build.md#updates). For versions older than 0.1.4, download and install the latest ZIP manually.
+See [upgrading an encrypted profile](docs/build.md#upgrading-an-encrypted-profile) if the previous release could not open your account. Sign in with Telegram. Keep OxiGram in a writable folder for [signed updates](docs/build.md#updates). For versions older than 0.1.4, download and install the latest ZIP manually.
 
 ## Features
 
