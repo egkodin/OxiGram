@@ -83,15 +83,45 @@ jobs:
       - name: Install system packages (macOS)
         if: runner.os == 'macOS'
         run: brew install gperf ninja openssl@3 meson pkgconf
-      - name: Install system packages (Windows)
+      - name: Configure Windows vcpkg binary cache
         if: runner.os == 'Windows'
-        # `cygpath -m` gives C:/style paths that both bash and CMake accept.
+        id: vcpkg-config
         run: |
           vcpkg_root="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")"
+          cache_dir="$(cygpath -m "$RUNNER_TEMP")/oxigram-vcpkg-cache"
+          mkdir -p "$cache_dir"
           echo "VCPKG_ROOT=$vcpkg_root" >> "$GITHUB_ENV"
-          "$vcpkg_root/vcpkg.exe" install gperf:x64-windows openssl:x64-windows zlib:x64-windows
-          "$vcpkg_root/vcpkg.exe" install 'ffmpeg[core,ffmpeg,avcodec,avdevice,avfilter,avformat,openh264,swresample,swscale,vpx]:x64-windows'
-          echo "$vcpkg_root/installed/x64-windows/bin" >> "$GITHUB_PATH"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$cache_dir" >> "$GITHUB_ENV"
+          echo 'VCPKG_BINARY_SOURCES=clear;default,readwrite' >> "$GITHUB_ENV"
+          if ! vcpkg_revision="$(git -C "$vcpkg_root" rev-parse HEAD 2>/dev/null)"; then
+            vcpkg_version="$("$vcpkg_root/vcpkg.exe" version)"
+            vcpkg_revision="$(printf '%s' "$vcpkg_version" | sha256sum | cut -d ' ' -f 1)"
+          fi
+          image_version="${ImageVersion:-unknown}"
+          printf 'path=%s\n' "$cache_dir" >> "$GITHUB_OUTPUT"
+          printf 'identity=%s-%s\n' "$image_version" "$vcpkg_revision" >> "$GITHUB_OUTPUT"
+      - name: Restore Windows vcpkg binary cache
+        if: runner.os == 'Windows'
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.vcpkg-config.outputs.path }}
+          key: vcpkg-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.vcpkg-config.outputs.identity }}
+      - name: Install system packages (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          start=$SECONDS
+          "$VCPKG_ROOT/vcpkg.exe" install gperf:x64-windows openssl:x64-windows zlib:x64-windows \
+            'ffmpeg[core,ffmpeg,avcodec,avdevice,avfilter,avformat,openh264,swresample,swscale,vpx]:x64-windows'
+          printf 'Windows vcpkg install: %s seconds\n' "$((SECONDS - start))" >> "$GITHUB_STEP_SUMMARY"
+          echo "$VCPKG_ROOT/installed/x64-windows/bin" >> "$GITHUB_PATH"
+      # Save binary package archives only, before any application credentials are used.
+      - name: Save Windows vcpkg binary cache
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.vcpkg-config.outputs.path }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
       - name: Check Windows round capture runtime without hardware
         if: runner.os == 'Windows'
